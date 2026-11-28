@@ -1,6 +1,6 @@
 # Folio
 
-Folio is an educational demo app for conversational analytics. You ask a business question in plain words. Folio answers with an interactive HTML report: numbers, charts, and a few sentences that say what the numbers mean. A small language model writes the sentences, and code checks every statement about the data before it shows.
+Folio is an educational demo app for conversational analytics. You ask a business question in plain words. Folio answers with an interactive HTML report: numbers, charts, and a few sentences that say what the numbers mean. A language model writes the sentences, and code checks every statement about the data before it shows. Folio works with a local model or with a hosted model from Anthropic, OpenAI, or Google.
 
 Folio runs on generated demo data. It is a project to learn from and to experiment with. It is not for production use.
 
@@ -34,6 +34,7 @@ Code in `living_reports/demos/` generates each one with DuckDB, with a fixed see
 | `LR_DEMO` | Audience | Tables | Stories in the data |
 |---|---|---|---|
 | `retail` | A retail commercial lead | `sales` (400,000 sale lines), `stores`, `products` | Online revenue grows 56% from 2024 to 2025, and Store revenue is flat. The Electronics margin falls after a discount push from July 2025. The Apparel return rate in the North is 19% in Q4 2025. November and December are the busiest months. Outlet stores miss the 35% margin target. |
+| `fraud` | A card fraud lead | `transactions` (400,000 card transactions), `merchants`, `cards` | A card-testing burst hits Digital goods in August 2025: its fraud rate goes from 0.27% in July to 5.64%. The cross-border fraud rate is 3.5 times the domestic rate. The Contactless fraud rate rises in each quarter of 2025. Prepaid cards miss the 0.5% fraud-rate target. Platinum cards lose the most for each fraud. Electronics in the South has the largest fraud loss of all categories and regions. |
 | `hr` | An HR lead | `employee_months` (293,000 rows, one for each person and month), `employees` | Engineering Junior attrition triples after a reorganization in March 2025. Customer support absence and overtime rise in each quarter of 2025. Manchester misses the 1.2% monthly attrition target. New hires fall by 69% in the second half of 2025. People with less than 6 months of tenure leave three times as often. The HR data has no protected attributes. |
 
 Each demo uses its own data directory, `.folio-data/<demo>`, so that reports, caches, and graphs do not mix. `LR_DEMO` selects the demo at startup. To change the demo while the app runs, open "Demo controls" on the home page and select a dataset in "Demo data". Folio prepares the data, the model, and the source of that demo, and then selects it.
@@ -47,6 +48,7 @@ Each demo has two moments. Moment 1 ends on November 30, 2025, and does not have
 | Demo | New column | New value | Definition change |
 |---|---|---|---|
 | `retail` | `promotion_code` | channel "Social commerce" | Revenue: exclude returned sales |
+| `fraud` | `three_ds_result` | channel "Mobile wallet" | Fraud loss: exclude lost or stolen cards |
 | `hr` | `engagement_score` | leave reason "Redundancy" | Leavers: exclude retirements |
 
 The unit tests use a small orders model: `LR_DEMO=orders` with the orders file in `LR_SOURCE_PATH`.
@@ -56,7 +58,7 @@ The unit tests use a small orders model: `LR_DEMO=orders` with the orders file i
 1. **Understand the question.** Code finds the values, the period, and the count that the question names ("Online", "2024", "top 3"). A decision model picks the metric, the breakdown, and the time grain. A language model routes the questions that a choice cannot express. Each query uses only names from the semantic model.
 2. **Get the numbers.** The query engine compiles the query to SQL and runs it on the source. Each value keeps its query, its metric version, and its data time.
 3. **Compute the claims.** Code computes the claims that a section can make (value, compare, rank, share, extreme, change, trend, target, peak). It writes each claim from a template.
-4. **Write and check.** The model writes its own sentences. Each number is a value token. Each finding word, such as "highest", "below", or "rose sharply", is a word token: code writes the word from a claim. The model can also cite a whole claim as a token. Code rejects a draft with a digit, or with a trend, rank, comparison, or cause word outside a token. A decision model then answers yes-or-no questions about the words. After 3 failed drafts, code writes the section from its top claims.
+4. **Write and check.** The model writes its own sentences. Each number is a value token. Each finding word, such as "highest", "below", or "rose sharply", is a word token: code writes the word from a claim. The model can also cite a whole claim as a token. Code rejects a draft that has a digit outside a date or a token. It also rejects a word of trend, rank, comparison, judgment, or cause outside a token. A decision model then answers yes-or-no questions about the words. After 3 failed drafts, the ladder asks the frontier model, if `LR_FRONTIER_MODEL` has a value. If that model also fails, code writes the section from its top claims.
 5. **Show the evidence.** The page shows each claim with its value and a citation number that opens the evidence.
 
 The [reference](docs/reference.md) gives the detailed rules. The [design](docs/living-reports-design.md) explains the architecture. The [technical report](docs/papers/checked-narration.md) describes the narration patterns and the evaluation.
@@ -66,7 +68,7 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | Variable | Default | Purpose |
 |---|---|---|
 | `LR_DATA_DIR` | `.folio-data` | Application database (`app.sqlite`) and the DuckDB files of the sources (`sources/`) |
-| `LR_DEMO` | `retail` | The demo dataset: `retail`, `hr`, or `orders` (the unit-test model). See "Demo datasets". |
+| `LR_DEMO` | `retail` | The demo dataset: `retail`, `fraud`, `hr`, or `orders` (the unit-test model). See "Demo datasets". |
 | `LR_SOURCE_PATH` | None | The Parquet file of the `orders` demo. The generated demos do not use it. |
 | `LR_SOURCES` | None | More sources, as JSON. See "Data sources" in the reference. |
 | `LR_CARD_DATA_PATH` | None | A Parquet file of card transactions for the discovery acceptance test. Optional. |

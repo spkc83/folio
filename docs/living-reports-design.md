@@ -22,7 +22,7 @@ The UX matters most. Folio must be clean, neat, professional, simple, easy to us
 - Show one report in four views, with the same numbers in each view.
 - Keep each published edition frozen and traceable.
 - Find changes in data and definitions, and propose updates.
-- Run with small models and frontier models.
+- Run with any model provider, from small local models to frontier models.
 - Show the cost of each answer on screen.
 
 ### Non-goals for the MVP
@@ -43,17 +43,17 @@ Folio fails, even if it works technically, in these conditions:
 
 ## 3. The demo
 
-The demo has generated datasets for two audiences: retail sales and HR. `LR_DEMO` selects one at startup, and the "Demo data" control on the home page selects another one while the server runs. Each dataset has its own data directory, so a change of dataset keeps the reports of each one. Code in `living_reports/demos/` generates each dataset with DuckDB from a fixed seed, so the data is the same on every machine and needs no file outside the repository. Each dataset covers January 2024 to December 2025 and has 290,000 to 400,000 fact rows. All values come from real queries on the generated data.
+The demo has generated datasets for three audiences: retail sales, card fraud, and HR. `LR_DEMO` selects one at startup, and the "Demo data" control on the home page selects another one while the server runs. Each dataset has its own data directory, so a change of dataset keeps the reports of each one. Code in `living_reports/demos/` generates each dataset with DuckDB from a fixed seed, so the data is the same on every machine and needs no file outside the repository. Each dataset covers January 2024 to December 2025 and has 290,000 to 400,000 fact rows. All values come from real queries on the generated data.
 
 Each dataset has planted stories that a person can find with questions in the vocabulary. Tests hold each story to a range. Example: in the retail data, the Electronics gross margin falls from 28.2% to 19.2% after a discount push from July 2025. The README lists the stories of each dataset.
 
 Each dataset supplies all three change events:
 
-| Event | Retail | HR |
-|---|---|---|
-| New data arrives | December 2025, with the new channel "Social commerce" | December 2025, with the new leave reason "Redundancy" |
-| New column appears | `promotion_code` | `engagement_score` |
-| A metric definition changes | Revenue excludes returned sales: $46.0M becomes $43.0M | Leavers exclude retirements |
+| Event | Retail | Card fraud | HR |
+|---|---|---|---|
+| New data arrives | December 2025, with the new channel "Social commerce" | December 2025, with the new channel "Mobile wallet" | December 2025, with the new leave reason "Redundancy" |
+| New column appears | `promotion_code` | `three_ds_result` | `engagement_score` |
+| A metric definition changes | Revenue excludes returned sales: $46.0M becomes $43.0M | Fraud loss excludes lost or stolen cards | Leavers exclude retirements |
 
 The demo has one source, `duckdb_demo`: a DuckDB file that a build job writes from the generated Parquet files. The demo has two moments. Moment 1 contains the rows to Nov 30, 2025, without the new column. Moment 2 contains all rows. "Load the next data snapshot" rebuilds the same file at moment 2. The source stays the same, and its data time changes.
 
@@ -159,7 +159,7 @@ The certified question set is the durable asset of Folio. Each row is one pair: 
 
 ### Claims and evidence
 
-Code computes each statement of fact. The model selects the statements and writes the sentences around them. For each section, code builds a data brief: what the query counted, a compact table, and the candidate claims. The model writes its own sentences. A value is a `{fact:id}` token, the finding word of a claim is a `{word:id}` token ("highest", "below", "rose sharply"), and a full claim is a `{claim:id}` token. Example: "Electronics gross margin was {fact:…}, {word:…} the target of {fact:…}." shows as "Electronics gross margin was 25.70%, below the target of 35.00%." Code checks the draft against six rules:
+Code computes each statement of fact. The model selects the statements and writes the sentences around them. For each section, code builds a data brief: what the query counted, a compact table, and the candidate claims. The model writes its own sentences. A value is a `{fact:id}` token, the finding word of a claim is a `{word:id}` token ("highest", "below", "rose sharply"), and a full claim is a `{claim:id}` token. Example: "Electronics gross margin was {fact:…}, {word:…} the target of {fact:…}." shows as "Electronics gross margin was 25.70%, below the target of 35.00%." Code checks the draft against seven rules:
 
 - Each token names a known claim.
 - A sentence with a word token holds one of the claim's own values, names the claim's members and no other member, and does not negate the word.
@@ -167,10 +167,11 @@ Code computes each statement of fact. The model selects the statements and write
 - A title or a heading has no token.
 - A recommendation names the claims that it rests on.
 - No two sentences start with the same words, and a section cites at most 5 claims.
+- A sentence has at most 25 words and cites at most 2 claims. The text uses plain words ("use", not "utilize").
 
 The claims use the business fields of a metric. `better` (`higher` or `lower`) adds "a change for the worse" to a change, and "each a change for the better" to a trend that moves one way. A rank or an extreme states only its place ("the highest return rate"), with no "best" or "worst". `target` makes a target claim: "Gross margin for Outlet was 25.60%, below the target of 35.00%". The total of a breakdown reads "Total gross margin across all store formats was 33.46%, below the target of 35.00%". `better` decides whether a side is a miss, and a miss leads the section. The target is a derived fact, so the evidence shows it next to the value.
 
-A decision model judges what code cannot check: whether the model's own words add a finding that no claim states, whether the text answers the question, and whether it leaves out an important claim. After `narrate_attempts` drafts, the ladder asks the frontier model when one is set. When the last rung also fails, code writes the section, and the report says so. Each claim keeps its evidence: what was counted, the comparison rows, the series, and the definition. The page shows the evidence from a citation number. After new data loads, code checks each claim again. It marks each claim that the new data does not support.
+A decision model judges four items that code cannot check. Do the model's own words add a finding that no claim states? Does the text answer the question? Does it leave out an important claim? Does a recommendation follow from its claims? After `narrate_attempts` drafts, the ladder asks the frontier model when one is set. When the last rung also fails, code writes the section, and the report says so. Each claim keeps its evidence: what was counted, the comparison rows, the series, and the definition. The page shows the evidence from a citation number. After new data loads, code checks each claim again. It marks each claim that the new data does not support.
 
 The report shows two levels of assurance apart. Code proves each claim. The words between the claims, and what the text leaves out, get a weaker check. Each section stores a `review`: the words were only connecting words (checked by code), reviewed by a decision model (probable, not proven), written by code, or not reviewed. It also records whether a decision model checked for a left-out claim. The Evidence view shows these three lines for each section, and the evidence of a claim names the check of the words around it. A refresh or a chip change that moves a value that the model read marks the review as older than the data.
 
@@ -190,7 +191,7 @@ The direction is "Winter Chill": a cool, quiet surface that keeps the attention 
 - Use small multiples when a line has five or six members. The panels share one y-axis and one crosshair.
 - Use delta bars for the change of each member. The axis is signed, it has a zero line, and the sign is in the text. An increase uses the first slot color, and a decrease uses the second.
 - Use the tall segmented bar for parts of a whole. It shows the share inside a part only when the share is 8% or more. A rate cannot use this form.
-- Show the change in a tile in ink, not in color. The graph does not yet say whether a higher value is good.
+- Show the change in a tile in ink, not in color. The tile does not use the better direction of the metric.
 - Give each view generous white space.
 
 The innovation is in behavior, not decoration. The three key moments are asking on a number, seeing the view match the question, and seeing a report update with a clear record of the change.
@@ -418,7 +419,7 @@ The module `harness/commands.py` holds each operation on one section. Each opera
 - `rerun_section` runs an edited query for one section. It keeps each paragraph whose tokens still resolve and removes the others. It makes no model call.
 - `with_selection` adds what the reader selected to the routed query, in this order: the filters of the selected section, the filters of the question, the member keys of the selected number, and the selected filters. A later filter on the same member replaces an earlier one. A selected month range sets the dates.
 - `swap_chart`, `remove_section`, `edit_prose`, `reorder_blocks`, and `remove_block` make no model call.
-- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with two attempts. The words pass `tokenize_values` and `validate_spec`. If both attempts fail, nothing changes.
+- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with at most `narrate_attempts` attempts. The words pass `tokenize_values`, `validate_spec`, the word guard, the sentence rules, and the judge. If each attempt fails, nothing changes.
 
 Section ids are stable. Example: if a person removes `s1` from a report with `s1` and `s2`, the next question makes `s3` and its query `q3`. A removal closes the threads on the section, and a chip change closes the threads on numbers that no longer exist.
 
@@ -448,7 +449,7 @@ The harness uses the cheapest step that can give a correct answer.
 
 1. Reuse a cached result or an existing definition, with no LLM call.
 2. Route the question with a decision model when it is a plain choice of metric, breakdown, and grain. Code adds the values, the period, and the count that the question names. Code sets no grain when the question has no time word. The question must name its metric, because a choice over the metrics always selects one. Each id comes from the semantic model, so the route cannot name a field that does not exist.
-3. Fill a validated specification with a small model when the decision is not confident, or when the question needs an exclusion, a threshold, two metrics, or rows. If the question names no metric, the router's metric is a guess. Folio then asks the person to select the router's metric or the most probable other metric of the decision model.
+3. Fill a validated specification with the first-rung language model (`LR_SMALL_MODEL`) when the decision is not confident, or when the question needs an exclusion, a threshold, two metrics, or rows. If the question names no metric, the router's metric is a guess. Folio then asks the person to select the router's metric or the most probable other metric of the decision model.
 4. Use code mode for multi-step work.
 5. Escalate to a frontier model only when validation fails or the decision model doubts the route.
 
@@ -472,7 +473,7 @@ Run generated code with these limits:
 
 The sandbox only coordinates work. DuckDB does the data computation, so the design keeps the rule that all compute is vectorized. Row data stays out of the model context.
 
-Deno is not installed on the development host. Install it as part of the first phase.
+Code mode needs Deno. The README gives the installation step.
 
 ## 12. Repository structure
 
@@ -523,16 +524,16 @@ Each phase ends with a working screen.
 - A living report with separate HTML pages.
 - An MVP on static synthetic data, with one vertical.
 - Compliance and business leaders own the automated checker.
-- The Editorial and Warm studio blend.
+- The "Winter Chill" visual direction.
 - The demo shows the business-critical sign-off.
 
 **Decided by the designer, open to change:**
 
-- Telco as the demo vertical, with card as the finale.
+- Retail as the default demo vertical, with card fraud and HR as more demos.
 - The four-stage model, the three tiers, and the four views.
 - The system selects the view from the objective.
 - The change rule of one human approval for a change in meaning.
-- A DuckDB graph, and a compiled metric path.
+- A graph in the SQLite application store, and a compiled metric path.
 - Stdio transport with zero Deno permissions.
 - The name and paths in this document.
 
