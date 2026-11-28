@@ -1,4 +1,4 @@
-"""The HR demo: about 15,000 employees as about 300,000 employee-months, 2024 to 2025.
+"""The HR demo: about 15,600 employees as about 293,000 employee-months, 2024 to 2025.
 
 One row per employee and month while the person is employed. The leaving month is the
 person's last row. No protected attributes (gender, ethnicity, age) are in the data.

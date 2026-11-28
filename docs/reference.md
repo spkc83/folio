@@ -42,7 +42,7 @@ Under each section, follow-up chips suggest the next view. Code makes every cand
 
 Each section has a menu with these commands:
 
-- **Shorter**, **Expand**, and **Regenerate wording**: one model call for each draft, with at most `LR_NARRATE_ATTEMPTS` drafts. The words pass the token checks, the word guard, the three sentence rules, and the judge (see "Claims and evidence"). If each draft fails, the section does not change.
+- **Shorter**, **Expand**, and **Regenerate wording**: one model call for each draft, with at most `LR_NARRATE_ATTEMPTS` drafts. The words pass the token checks, the word guard, the word-token checks, the three sentence rules, and the judge (see "Claims and evidence"). If each draft fails, the section does not change.
 - **Swap chart**: shows the forms that fit the query. No model call.
 - **Edit wording**: opens the words in place. Values stay `{fact:id}` tokens. The server checks the text when you save.
 - **Remove section**: asks you to confirm. The ids of the other sections do not change. Folio closes the threads on the removed section.

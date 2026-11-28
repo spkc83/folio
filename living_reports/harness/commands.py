@@ -54,6 +54,7 @@ from living_reports.spec.validate import (
     TOKEN,
     SpecIssue,
     check_text,
+    check_word_tokens,
     check_words,
     tokenize_values,
     validate_spec,
@@ -340,7 +341,12 @@ def rewrite_section(
         candidate.spec = recheck(spec, data.claims.claims, {ref}, facts)
         candidate.facts = keep_stale_facts(candidate.spec, facts, report.facts)
         issues = validate_spec(candidate.spec, facts, report.queries)
-        issues += [i for n, p in enumerate(paragraphs) for i in check_words(p, f"paragraphs.{n}")]
+        # The new paragraphs get the narration's word guard and word-token checks. The section
+        # is not guarded as a whole: a rewrite keeps its action, which was checked when written.
+        new_claims = candidate.spec.claims
+        issues += [i for n, p in enumerate(paragraphs)
+                   for i in check_words(p, f"paragraphs.{n}")
+                   + check_word_tokens(p, f"paragraphs.{n}", new_claims)]
         problems += _problems(issues)
         if issues and (hint := token_hint(paragraphs, data.by_id, facts)):
             problems.append(hint)

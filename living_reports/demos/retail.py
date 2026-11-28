@@ -2,10 +2,11 @@
 
 Planted stories (the tests in ``test_demo_retail.py`` hold each one to a range):
 
-1. Online revenue grows about 60% from 2024 to 2025; Store revenue is flat.
-2. Electronics gross margin falls from about 30% to about 22% after a discount push from
+1. Online revenue grows about 56% from 2024 to 2025; Store revenue is flat.
+2. Electronics gross margin falls from about 28% to about 19% after a discount push from
    July 2025.
-3. The Apparel return rate in the North rises to about 18% in Q4 2025 (others 4-11%).
+3. The Apparel return rate in the North rises to about 19% in Q4 2025 (about 9% in the
+   other regions).
 4. November and December revenue is about 1.6 times an average month.
 5. Outlet stores miss the 35% margin target in every quarter.
 6. A new channel, Social commerce, starts in December 2025 (it arrives with the new data).

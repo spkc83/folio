@@ -294,3 +294,39 @@ def test_lower_case_leaves_an_acronym_alone():
     assert inline_text("AOV was {fact:x}", "value") == "AOV was {fact:x}"
     assert inline_text("Revenue was {fact:x}", "value") == "revenue was {fact:x}"
     assert inline_text("North had the highest revenue", "extreme") == "North had the highest revenue"
+
+
+# --- the section commands -------------------------------------------------------------------
+
+
+def _cited_report(ctx, fake_llm):
+    claims = _section_claims(ctx)
+    top = next(c for c in by_kind(claims, "extreme") if c.params["which"] == "max")
+    draft = {"title": "Loss", "heading": "Loss", "action": None, "paragraphs": [f"{{claim:{top.id}}}."]}
+    fake_llm.push(routed(LOSS_BY_CHANNEL), draft)
+    return ctx.reports.get(answer("Where?", None, ctx).report_id), top
+
+
+def test_a_rewrite_checks_its_word_tokens(ctx, fake_llm):
+    """Shorter, Expand, and Regenerate get the same word-token checks as narration."""
+    from living_reports.harness.commands import rewrite_section
+    report, top = _cited_report(ctx, fake_llm)
+    member, fact = top.params["member"], top.params["fact"]
+    bare = {"paragraphs": [f"{member} had the {{word:{top.id}}} loss."]}
+    good = {"paragraphs": [f"{member} had the {{word:{top.id}}} loss at {{fact:{fact}}}."]}
+    fake_llm.push(bare, good)
+    saved = rewrite_section(report, "s1", "regenerate", ctx)
+    assert "word_without_value" in fake_llm.prompts[-1]
+    (prose, *_) = [b.text for b in saved.spec.sections[0].blocks if b.type == "prose"]
+    assert prose == good["paragraphs"][0]
+
+
+def test_a_rewrite_with_a_negated_word_fails_and_changes_nothing(ctx, fake_llm):
+    from living_reports.harness.commands import rewrite_section
+    report, top = _cited_report(ctx, fake_llm)
+    negated = {"paragraphs": [f"{top.params['member']} did not have the {{word:{top.id}}} loss "
+                              f"({{fact:{top.params['fact']}}})."]}
+    fake_llm.push(negated, negated, negated)
+    assert rewrite_section(report, "s1", "regenerate", ctx) is None
+    assert "negated_word" in fake_llm.prompts[-1]
+    assert ctx.reports.get(report.id).version == report.version

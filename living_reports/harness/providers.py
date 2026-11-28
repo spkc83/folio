@@ -141,9 +141,9 @@ def generate(
       - ``seed=42`` is honored by providers that support it (OpenAI);
         ignored by providers that don't (Anthropic determinism comes from
         temperature=0).
-      - ``json_schema`` asks for structured output. The OpenAI and Ollama
-        backends constrain decoding to the schema; the other backends ignore
-        it, so callers must still validate the text.
+      - ``json_schema`` asks for structured output. The OpenAI, Ollama, and
+        Google backends send the schema; the Anthropic backend ignores it.
+        Callers must still validate the text.
     """
     chosen = provider or detect_provider(model) or first_configured_provider()
     if chosen is None:

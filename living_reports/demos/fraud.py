@@ -4,7 +4,7 @@ Planted stories (the tests in ``test_demo_fraud.py`` hold each one to a range):
 
 1. A card-testing burst in August 2025: many small Online transactions at Digital goods
    merchants; the Digital goods fraud rate jumps to about 6% that month.
-2. The cross-border fraud rate is about 4 times the domestic rate.
+2. The cross-border fraud rate is about 3.5 times the domestic rate.
 3. Contactless fraud rises in every quarter of 2025.
 4. Prepaid cards miss the 0.5% fraud-rate target; Platinum cards lose the most per fraud.
 5. Electronics in the South has the largest fraud loss of any category and region.

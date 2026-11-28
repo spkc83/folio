@@ -399,7 +399,8 @@ def word_of(kind: str, p: dict, facts: dict[str, Fact]) -> str | None:
     """The claim's finding word, for a ``{word:id}`` token in the writer's own sentence.
 
     Example: "North had the {word:q1.extreme.max.return_rate} return rate" renders "highest".
-    A kind with no single word (a value, a share, a trend) gives ``None``."""
+    A trend gives its steps ("rose in 2 of 3 half-years"). A kind with no single word (a
+    value, a share, a comparison) and a tied rank give ``None``."""
     if kind == "extreme":
         return _top_word(p["which"] == "max", p.get("count", False))
     if kind == "rank":

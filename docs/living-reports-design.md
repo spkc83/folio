@@ -419,7 +419,7 @@ The module `harness/commands.py` holds each operation on one section. Each opera
 - `rerun_section` runs an edited query for one section. It keeps each paragraph whose tokens still resolve and removes the others. It makes no model call.
 - `with_selection` adds what the reader selected to the routed query, in this order: the filters of the selected section, the filters of the question, the member keys of the selected number, and the selected filters. A later filter on the same member replaces an earlier one. A selected month range sets the dates.
 - `swap_chart`, `remove_section`, `edit_prose`, `reorder_blocks`, and `remove_block` make no model call.
-- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with at most `narrate_attempts` attempts. The words pass `tokenize_values`, `validate_spec`, the word guard, the sentence rules, and the judge. If each attempt fails, nothing changes.
+- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with at most `narrate_attempts` attempts. The words pass `tokenize_values`, `validate_spec`, the word guard, the word-token checks (`check_word_tokens`), the sentence rules, and the judge. If each attempt fails, nothing changes.
 
 Section ids are stable. Example: if a person removes `s1` from a report with `s1` and `s2`, the next question makes `s3` and its query `q3`. A removal closes the threads on the section, and a chip change closes the threads on numbers that no longer exist.
 
