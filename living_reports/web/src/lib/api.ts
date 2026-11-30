@@ -305,5 +305,8 @@ export type ImportResult = { run: DiscoveryRun; dropped: Dropped[] };
 export type ProgressStep = { key: string; label: string; seconds: number | null };
 export type ProgressView = { steps: ProgressStep[]; seconds: number; done: boolean };
 
-/** A new id for the progress of one question. The page sends it with the question. */
-export const newProgressId = () => `p-${crypto.randomUUID()}`;
+/** A new id for the progress of one question. The page sends it with the question.
+ *  It uses `crypto.getRandomValues`, not `crypto.randomUUID`: a browser gives `randomUUID` only
+ *  on localhost or HTTPS, and a page that opens over plain HTTP from another computer must also work. */
+export const newProgressId = () =>
+  `p-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
