@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Folio: API on port 8100, web app on port 3100.
+# Start Folio: API on port 8100, web app on port 3100, on the host in LR_HOST (all interfaces by default).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,11 +13,11 @@ if [ -f .env ]; then
   done < .env
 fi
 
-.venv/bin/python -m uvicorn living_reports.api.app:create_app --factory --port "${LR_PORT:-8100}" &
+.venv/bin/python -m uvicorn living_reports.api.app:create_app --factory --host "${LR_HOST:-0.0.0.0}" --port "${LR_PORT:-8100}" &
 api=$!
 trap 'kill "$api" 2>/dev/null || true' EXIT
 
 cd living_reports/web
 [ -d node_modules ] || npm install --no-audit --no-fund
 npx vite build --config vite.export.config.ts
-npx vite --port 3100
+npx vite --host "${LR_HOST:-0.0.0.0}" --port 3100

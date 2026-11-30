@@ -73,6 +73,7 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | `LR_SOURCES` | None | More sources, as JSON. See "Data sources" in the reference. |
 | `LR_CARD_DATA_PATH` | None | A Parquet file of card transactions for the discovery acceptance test. Optional. |
 | `LR_PG_DSN` | None | A Postgres DSN for `scripts/load_demo_postgres.py` and the live Postgres tests |
+| `LR_HOST` | `0.0.0.0` | Network address of the API and the web app in `scripts/run.sh`. The default accepts connections on all interfaces. Use `127.0.0.1` for this computer only. |
 | `LR_PORT` | `8100` | API port |
 | `LR_SMALL_MODEL` | None | Model for routing and narration |
 | `LR_FRONTIER_MODEL` | None | Model for escalation. With no value, the ladder does not escalate. |
