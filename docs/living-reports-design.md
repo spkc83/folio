@@ -114,6 +114,8 @@ The system selects the view from the objective of the question. The reader can c
 | Decision brief | What do I need to decide? |
 | Evidence | Can I trust this number? |
 
+The layout is for desktop and laptop screens. On a screen that is 1,600 pixels wide or more, the Dashboard view, the model page, and the home page become wider. At 2,200 pixels or more, the Dashboard shows three charts in each row. The Narrative, Decision brief, and Evidence views keep the same width on all screens, so that the lines of text stay easy to read.
+
 ### Features of every report
 
 - **Provenance on each number.** A person selects a number, and a card shows the metric, its version, its definition, the data, the query, and the check result. The card has the button that opens a question on that number.

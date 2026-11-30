@@ -384,3 +384,18 @@ rect.brush { fill: var(--wash); fill-opacity: .5; stroke: var(--accent); stroke-
 .schema-columns { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
 .schema-columns th { text-align: left; font-weight: 500; color: var(--soft); border-bottom: 1px solid var(--line); padding: 4px 8px 4px 0; }
 .schema-columns td { border-bottom: 1px solid var(--line); padding: 4px 8px 4px 0; vertical-align: top; overflow-wrap: anywhere; }
+
+/* Large desktop screens. The dashboard, the model page, and the home page use the extra
+   width. The reading views (narrative, brief, evidence) keep their line length. */
+@media (min-width: 1600px) {
+  .with-rail.view-dashboard { max-width: 1640px; grid-template-columns: minmax(0, 1fr) 290px; }
+  .with-rail.view-dashboard .page { max-width: none; }
+  .page.model-page { max-width: 1360px; }
+  .page.home { max-width: 960px; }
+}
+@media (min-width: 2200px) {
+  .with-rail.view-dashboard { max-width: 2080px; grid-template-columns: minmax(0, 1fr) 300px; }
+  .view-dashboard .grid2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .page.model-page { max-width: 1600px; }
+  .page.home { max-width: 1040px; }
+}

@@ -207,7 +207,7 @@ export function ReportPage() {
               {data.verified && <>{" "}<VerifiedBadge {...data.verified} /> <span>{verifiedLine(data.verified.by, data.verified.at)}</span></>}
             </span>
           </header>
-          <div className="with-rail">
+          <div className={`with-rail view-${view}`}>
           <main className="page">
             <FilterRow />
             <Exploring sections={data.spec.sections.map((s) => ({ ref: sectionRef(s.id), title: s.heading }))} />
