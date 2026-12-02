@@ -31,6 +31,7 @@ from living_reports.harness.claims import (
     month_range,
     readable,
     render_claims,
+    segment_of,
     value_label,
 )
 from living_reports.harness.followups import follow_ups
@@ -47,7 +48,7 @@ from living_reports.harness.selection import Selection, with_selection
 from living_reports.metrics.exploratory import SqlRejected, run_exploratory
 from living_reports.metrics.runner import Fact, Result, run_query, share_facts, to_facts
 from living_reports.reports.explore import cube_or_reason
-from living_reports.reports.payload import Period, period_label, periods
+from living_reports.reports.payload import Period, data_end, period_label, periods
 from living_reports.reports.store import ReportStore, StoredReport, report_node
 from living_reports.semantic.graph import FolioGraph
 from living_reports.semantic.model import SemanticModel
@@ -241,7 +242,24 @@ def run_section(
             if meta["format"] != "percent" and not query.is_time_series:
                 facts += share_facts(main, metric, ref, total)
         results = {ref: main, f"{ref}_total": total}
+        results |= _single_dimensions(query, ref, ctx, facts)
     return results | _period_results(query, ref, main, ctx), facts
+
+
+def _single_dimensions(query: Query, ref: str, ctx: AskContext, facts: list[Fact]) -> dict[str, Result]:
+    """For a breakdown by two or more dimensions, one result by each dimension alone.
+
+    A table of pairs can hide its main story: in "discount rate by region and store format",
+    every Outlet pair is near 23% and every other pair near 11%. Only the result by store
+    format alone states that. ``facts`` gets the facts of each result."""
+    if len(query.dimensions) < 2 or query.is_time_series or query.limit is not None or query.having:
+        return {}
+    out = {}
+    for i, dimension in enumerate(query.dimensions):
+        one = query.model_copy(update={"dimensions": [dimension], "order": [], "limit": None})
+        out[f"{ref}_by{i}"] = run_query(one, ctx.source_id, ctx.store)
+        facts += to_facts(out[f"{ref}_by{i}"], f"{ref}_by{i}")
+    return out
 
 
 def _month_values(result: Result) -> list[str]:
@@ -332,9 +350,20 @@ def _display_period(query: Query, results: dict[str, Result], ref: str) -> str |
     months = sorted(_month_values(results.get(f"{ref}_months") or results[ref]))
     t = query.time
     first = t.start if t and t.start else (date.fromisoformat(months[0][:10]) if months else None)
-    last = (t.end - timedelta(days=1)) if t and t.end else (
+    last = (data_end(t.end, months) - timedelta(days=1)) if t and t.end else (
         date.fromisoformat(months[-1][:10]) if months else None)
     return month_range(first, last) if first and last else None
+
+
+def _cut_short(query: Query, results: dict[str, Result], ref: str) -> str | None:
+    """"Nov 2025" when the data ends before the period that the query asks for, else None."""
+    t = query.time
+    if not (t and t.end):
+        return None
+    stop = data_end(t.end, _month_values(results.get(f"{ref}_months") or results[ref]))
+    if stop >= t.end:
+        return None
+    return month_range(stop - timedelta(days=1), stop - timedelta(days=1))
 
 
 def _segment_label(query: Query) -> str | None:
@@ -384,16 +413,42 @@ def section_blocks(query: Query, ref: str, results: dict[str, Result], facts: li
                 return [*tiles, SmallMultiples(query_ref=ref, title=each)]
         return [*tiles, Line(query_ref=ref, title=f"{label} by {query.time.grain}")]
     dimension = query.dimensions[0]
-    title = f"{label} by {main.labels.get(dimension, dimension)}"
+    title = f"{label} by {' and '.join(main.labels.get(d, d) for d in query.dimensions)}"
     if main.row_count > MAX_BARS or len(query.dimensions) > 1:
         return [*tiles, Table(query_ref=ref, title=title)]
     return [*tiles, Bars(query_ref=ref, title=title)]
 
 
+SERIES_KINDS = ("change", "trend", "peak")
+
+
+def series_line(query: Query, ref: str, results: dict[str, Result], paragraphs: list[str],
+                claims: dict[str, Claim]) -> list[Line]:
+    """A line of the monthly series under the main visual, when the text cites how the
+    section's total moved and the main visual has no time axis.
+
+    Example: "Discount rate by region" shows bars by region. Its text says "Discount rate rose
+    sharply from 11.81% in Q1 2025 to 15.91% in Q3 2025". Without the line, that change shows
+    only in the evidence drawer."""
+    if query.is_time_series or f"{ref}_months" not in results:
+        return []
+    seg = segment_of(query)
+    cited = [claims[c] for p in paragraphs for _, c in ANY_CLAIM.findall(p) if c in claims]
+    if not any(c.kind in SERIES_KINDS and c.query_ref == ref and c.segment == seg for c in cited):
+        return []
+    label = results[ref].metric_meta[query.metrics[0]]["label"]
+    return [Line(query_ref=f"{ref}_months", title=f"{label} by month")]
+
+
 def _kicker(query: Query, results: dict[str, Result], ref: str) -> str:
     """``Fraud loss, Jan 2024 – Nov 2025``: the months people read, the end inclusive."""
     labels = [m["label"] for m in results[ref].metric_meta.values()]
-    return f"{', '.join(labels)}, {_display_period(query, results, ref) or 'all dates'}"
+    period = _display_period(query, results, ref) or "all dates"
+    if (end := _cut_short(query, results, ref)) is not None:
+        # The period asked for, and where the data stops: "Jan 2025 – Dec 2025 (data to Nov 2025)".
+        period = f"{month_range(query.time.start, query.time.end - timedelta(days=1))} (data to {end})" \
+            if query.time.start else f"{period} (data to {end})"
+    return f"{', '.join(labels)}, {period}"
 
 
 # --- the data brief and the writer loop -------------------------------------------------------
@@ -526,6 +581,22 @@ def tokenize_claims(text: str, claims: dict[str, Claim], facts: dict[str, Fact])
         text = pattern.sub(f"{{claim:{claim.id}}}", text)
     # A known claim id in bare braces, "{q1.value.fraud_loss}", is that claim's token.
     return re.sub(r"\{([\w.\-+]+)\}", lambda m: f"{{claim:{m[1]}}}" if m[1] in claims else m[0], text)
+
+
+STYLE_CODES = ("repeated_opening", "too_many_claims", "long_sentence", "crowded_sentence", "plain_words")
+
+
+def draft_reason(ctx: AskContext) -> str | None:
+    """Why the last draft failed, for the note on a section that code wrote."""
+    last = next((d for d in reversed(ctx.drafts) if d not in ("proposal", "passed")), None)
+    if last == "invalid_json":
+        return "format"
+    if last == "judge":
+        return "judge"
+    if last == "code_check":
+        notes = ctx.draft_notes[-1] if ctx.draft_notes else []
+        return "style" if notes and all(n.startswith(STYLE_CODES) for n in notes) else "claims"
+    return None
 
 
 def write_checked(prompt_for, schema, ctx: AskContext, check):
@@ -765,7 +836,7 @@ def code_words(query: Query, main: Result, data: SectionData) -> _Narration:
     heading = f"{label} by {' and '.join(by)}" if by else label
     top = data.claims.claims[:CODE_CLAIMS]
     # A named segment can fill the top with its own ranks: keep the breakdown's leader too.
-    leader = next((c for c in data.claims.claims if ".extreme.max." in c.id), None)
+    leader = next((c for c in data.claims.claims if c.id.startswith(f"{c.query_ref}.extreme.max.")), None)
     if leader is not None and leader not in top:
         top = [*top, leader]
     return _Narration(
@@ -875,12 +946,14 @@ def _answer(
     follow = follow_ups(question, query, data.claims.claims, all_facts, model, ctx.turn_id)
 
     def build(words: _Narration, narration: Literal["model", "code"]):
-        body = [*(Prose(text=p) for p in words.paragraphs), *blocks]
+        body = [*(Prose(text=p) for p in words.paragraphs), *blocks,
+                *series_line(query, ref, results, words.paragraphs, data.by_id)]
         if words.action:
             body.append(Action(text=words.action, basis=words.action_basis))
         section = Section(id=sid, heading=words.heading, intent=question, blocks=body,
                           narration=narration, follow_ups=follow, focus=list(data.focus),
-                          review=Review(wording="code", omissions="none") if narration == "code" else None)
+                          review=Review(wording="code", omissions="none", reason=draft_reason(ctx))
+                          if narration == "code" else None)
         if existing:
             spec = existing.spec.model_copy(
                 update={"sections": [*existing.spec.sections, section], "claims": all_claims})

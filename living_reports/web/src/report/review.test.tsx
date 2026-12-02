@@ -77,5 +77,18 @@ test("the evidence of a claim says how the words around it were checked", async 
   await user.click(screen.getByRole("button", { name: "Evidence 1" }));
   const drawer = screen.getByRole("dialog", { name: "Evidence 1" });
   expect(within(drawer).getByText("✓ Checked against the data")).toBeTruthy();
-  expect(within(drawer).getByText("The words around it: Not reviewed.")).toBeTruthy();
+  expect(within(drawer).getByText("No one checked the other words of the paragraph.")).toBeTruthy();
+});
+
+test("the drawer says which words a second model read, without a warning", async () => {
+  const user = userEvent.setup();
+  const data = claimsPayload();
+  data.spec.sections[0].review = { wording: "model", omissions: "model" };
+  renderWith((d) => (
+    <ClaimsProvider spec={d.spec}><p className="prose"><RichText text="{claim:q1.rank.West}" /></p></ClaimsProvider>
+  ), data);
+  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
+  const drawer = screen.getByRole("dialog", { name: "Evidence 1" });
+  expect(within(drawer).getByText("A second model read the other words of the paragraph. Code did not check them.")).toBeTruthy();
+  expect(within(drawer).queryByText(/Probable, not proven/)).toBeNull();
 });

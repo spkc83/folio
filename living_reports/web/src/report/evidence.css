@@ -31,7 +31,8 @@ table.compare tr[data-highlight] td { font-weight: 600; background: var(--wash);
 table.compare tr[data-highlight] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 
 .ev-spark { display: block; width: 100%; height: auto; margin: 0 0 6px; }
-.ev-series { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 4px 12px; font-size: 13px; }
+/* One row for each period: side-by-side cells put one period's value next to another's label. */
+.ev-series { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 4px; font-size: 13px; max-width: 280px; }
 .ev-series li { display: flex; justify-content: space-between; gap: 8px; color: var(--soft); }
 .ev-series li[data-marked="true"] { color: var(--ink); font-weight: 600; }
 .ev-series .num { font-variant-numeric: tabular-nums; }

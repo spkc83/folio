@@ -6,7 +6,7 @@ values: "rose in every half-year" only when every step rises. ``check`` derives 
 again from the facts, so a claim that the data no longer supports is found on a refresh.
 
 Example (West fraud loss by half-year: $2.11M, $2.34M, $2.22M, $2.63M):
-"Fraud loss for West rose in 2 of 3 half-years: {fact:..2024-H1} in 2024 H1, ...".
+"Fraud loss for West rose in 2 of the 3 half-years after 2024 H1: {fact:..2024-H1} in 2024 H1, ...".
 """
 import re
 from collections.abc import Callable
@@ -92,6 +92,15 @@ def month_range(first: date, last: date) -> str:
     a = f"{_MONTHS[first.month - 1]} {first.year}"
     b = f"{_MONTHS[last.month - 1]} {last.year}"
     return a if a == b else f"{a} – {b}"
+
+
+def when(first: date, last: date) -> str:
+    """The months of a period as a phrase: "in 2025", "in Mar 2025", "from Jan 2025 to Jun 2025"."""
+    if (first.month, last.month) == (1, 12) and first.year == last.year:
+        return f"in {first.year}"
+    a = f"{_MONTHS[first.month - 1]} {first.year}"
+    b = f"{_MONTHS[last.month - 1]} {last.year}"
+    return f"in {a}" if a == b else f"from {a} to {b}"
 
 
 def _month_end(day: date) -> date:
@@ -198,7 +207,8 @@ def _share_part(p: dict, facts: dict[str, Fact], of_total: bool) -> str | None:
 def _value(p: dict, facts: dict[str, Fact]) -> str | None:
     if not _ok(facts, p["fact"]):
         return None
-    period = f" ({p['period']})" if p.get("period") else ""
+    # "when" reads as a phrase ("in 2025"); "period" is the older form ("(Jan 2025 – Dec 2025)").
+    period = f" {p['when']}" if p.get("when") else f" ({p['period']})" if p.get("period") else ""
     return f"{p['subject']} {_be(p)} {_t(p['fact'])}{period}"
 
 
@@ -286,18 +296,44 @@ def _change(p: dict, facts: dict[str, Fact]) -> str | None:
     if p.get("partial"):
         span += ", a partial period"
     if abs(d) <= FLAT:
-        return f"{p['subject']} {_be(p)} flat (within 2%) {span}"
+        return f"{p['subject']} {_be(p)} flat {span}"
     # "Sharply" never spans a partial period: its total is not a like-for-like value.
     sharp = abs(d) >= SHARP and not p.get("partial")
     verb = ("rose" if d > 0 else "fell") + (" sharply" if sharp else "")
     judged = _judged(d > 0, p.get("better"))
     judgment = f", a change for the {judged}" if judged else ""
+    turn = _turn(p, facts, d)
+    if turn is False:
+        return None
     if facts[p["first"]].formatted == facts[p["last"]].formatted:
         # "$1.0M to $1.0M" would read as no change: state the change and the rounding.
         tail = ", a partial period" if p.get("partial") else ""
         return (f"{p['subject']} {verb} {_t(p['pct'])}, from {p['first_label']} to "
                 f"{p['last_label']}{tail} (both round to {_t(p['first'])}){judgment}")
-    return f"{p['subject']} {verb} {span} ({_t(p['pct'])}){judgment}"
+    return f"{p['subject']} {verb} {span} ({_t(p['pct'])}){judgment}{turn or ''}"
+
+
+def _turn(p: dict, facts: dict[str, Fact], d: float) -> str | bool | None:
+    """The point in between that moved against the change, beyond the flat line: ", after a
+    low of 8.50% in Q2 2025". Without it, "rose from Q1 to Q3" hides a fall in Q2.
+
+    ``None``: no such point. ``False``: the facts no longer give the stored turn."""
+    middle = p.get("middle") or []
+    if not middle:
+        return None
+    if not _ok(facts, *middle):
+        return False
+    first = facts[p["first"]].value
+    values = [facts[i].value for i in middle]
+    pick = min(values) if d > 0 else max(values)
+    beyond = (pick - first) / abs(first)
+    turned = abs(d) > FLAT and (beyond < -FLAT if d > 0 else beyond > FLAT)
+    if not turned:
+        return None if p.get("turn") is None else False
+    at = middle[values.index(pick)]
+    if p.get("turn") != at:
+        return False
+    return f", after a {'low' if d > 0 else 'high'} of {_t(at)} in {p['turn_label']}"
 
 
 def _steps(values: list[float]) -> tuple[int, int, int]:
@@ -322,26 +358,30 @@ def _trend(p: dict, facts: dict[str, Fact]) -> str | None:
 
 
 def _trend_how(p: dict, facts: dict[str, Fact], judge: bool) -> str:
-    """How a series moved: "rose in 2 of 3 half-years". ``judge`` adds the judgment of a
-    series that moved one way in every step: ", each a change for the better"."""
+    """How a series moved: "rose in 2 of the 3 half-years after 2024 H1". A step belongs to
+    the period that it arrives in, so 4 half-years give 3 steps, each after the first period.
+    ``judge`` adds the judgment of a series that moved one way in every step: ", each a
+    change for the better"."""
     ups, downs, flats = _steps([facts[i].value for i in p["points"]])
     m = ups + downs + flats
     one, many = p["grain"]
+    after = f"of the {m} {many} after {p['labels'][0]}"
     if ups == m or downs == m:
         how = f"{'rose' if ups == m else 'fell'} in every {one}"
         judged = _judged(ups == m, p.get("better")) if judge else None
         how += f", each a change for the {judged}" if judged else ""
     elif flats == m:
-        how = f"{_be(p)} flat (within 2%) in every {one}"
+        how = f"{_be(p)} flat in every {one}"
     elif ups > downs:
-        how = f"rose in {ups} of {m} {many}"
+        how = f"rose in {ups} {after}"
     elif downs > ups:
-        how = f"fell in {downs} of {m} {many}"
+        how = f"fell in {downs} {after}"
     else:
         how = "went up and down"
     if flats and ups != m and downs != m and flats != m and ups != downs:
-        # "fell in 1 of 5 months" alone hides that the other 4 steps were flat.
-        how += f" and {_be(p)} flat (within 2%) in {flats}"
+        # "fell in 1 of the 5 months after Jun 2025" alone hides that the other 4 were flat.
+        rest = "the other" if flats == 1 and 0 in (ups, downs) else str(flats)
+        how += f" and {_be(p)} flat in {rest}"
     return how
 
 
@@ -399,8 +439,8 @@ def word_of(kind: str, p: dict, facts: dict[str, Fact]) -> str | None:
     """The claim's finding word, for a ``{word:id}`` token in the writer's own sentence.
 
     Example: "North had the {word:q1.extreme.max.return_rate} return rate" renders "highest".
-    A trend gives its steps ("rose in 2 of 3 half-years"). A kind with no single word (a
-    value, a share, a comparison) and a tied rank give ``None``."""
+    A trend gives its steps ("rose in 2 of the 3 half-years after 2024 H1"). A kind with no
+    single word (a value, a share, a comparison, a change) and a tied rank give ``None``."""
     if kind == "extreme":
         return _top_word(p["which"] == "max", p.get("count", False))
     if kind == "rank":
@@ -416,13 +456,8 @@ def word_of(kind: str, p: dict, facts: dict[str, Fact]) -> str | None:
     if kind == "target":
         v, t = facts[p["fact"]].value, facts[p["target"]].value
         return "below" if v < t else "above" if v > t else "at"
-    if kind == "change":
-        a, b = facts[p["first"]].value, facts[p["last"]].value
-        d = (b - a) / abs(a)
-        if abs(d) <= FLAT:
-            return "stayed flat"
-        sharp = abs(d) >= SHARP and not p.get("partial")
-        return ("rose" if d > 0 else "fell") + (" sharply" if sharp else "")
+    # A change has no word: "rose sharply from 9.11% to 13.18%" in the writer's own sentence
+    # names no periods (digits outside a token are not allowed), so the writer cites the claim.
     if kind == "trend":
         return _trend_how(p, facts, judge=False)
     return None
@@ -608,7 +643,7 @@ class _Section:
         return self.results[self.ref]
 
 
-def _segment(query: Query) -> dict[str, str]:
+def segment_of(query: Query) -> dict[str, str]:
     """The members that the filters fix to one value: ``{"dealers.region": "West"}``."""
     return {
         f.member: str(f.values[0])
@@ -706,7 +741,7 @@ def _add(s: _Section, score: float, kind: str, cid: str, params: dict, evidence:
     if text is None:
         return
     about = [value_label(m, v) for m, v in segment.items()]
-    if params.get("member"):
+    if params.get("member") and not params.get("pair"):  # a pair's members are in its segment
         about.append(params["member"])
     claim = Claim(
         id=cid, kind=kind, text=text, facts=list(dict.fromkeys(FACT_TOKEN.findall(text))),
@@ -769,6 +804,12 @@ def _change_claim(s: _Section, metric: str, points: list[Point], ids: list[str],
     params = {"subject": subject, "plural": _plural_label(s.main.metric_meta[metric]["label"]), "first": ids[0], "last": ids[-1], "pct": pct,
               "first_label": first.label, "last_label": last.label, "partial": last.partial,
               "better": meta.get("better")}
+    inner = points[1:-1]
+    if inner and all(p.value is not None for p in inner):
+        # The point that moved most against the change; derive() decides if it is a turn.
+        pick = (min if d > 0 else max)(range(len(inner)), key=lambda n: inner[n].value)
+        if abs(d) > FLAT and (inner[pick].value - first.value) / abs(first.value) * (1 if d < 0 else -1) > FLAT:
+            params |= {"middle": ids[1:-1], "turn": ids[1 + pick], "turn_label": inner[pick].label}
     rows = [EvidenceRow(label=p.label, fact=i, highlight=n in (0, len(ids) - 1))
             for n, (p, i) in enumerate(zip(points, ids))]
     series = [SeriesPoint(label=p.label, fact=i, partial=p.partial) for p, i in zip(points, ids)]
@@ -795,8 +836,10 @@ def _series_claims(s: _Section, metric: str, points: list[Point], grain: str, su
     if len(full) >= 2:
         _change_claim(s, metric, full, full_ids, grain, subject, seg, slug, boost + 45,
                       f"{s.ref}.change.{metric}.{slug}.{grain}")
-    # A partial last period counts only when it covers at least half of its grain.
-    if tail is not None and full and tail.months >= _SPAN.get(grain, 1) / 2:
+    # A partial last period counts only when it covers at least half of its grain, and only
+    # for a rate or an average: a sum over 2 months is not comparable with a sum over 3.
+    additive = s.main.metric_meta[metric].get("agg") in ADDITIVE
+    if tail is not None and full and not additive and tail.months >= _SPAN.get(grain, 1) / 2:
         _change_claim(s, metric, [full[0], *full[1:], tail], [*full_ids, ids[-1]], grain, subject,
                       seg, slug, boost + 40, f"{s.ref}.change.{metric}.{slug}.{grain}.partial")
     if len(full) >= 3:
@@ -840,6 +883,28 @@ def _peak_claim(s: _Section, metric: str, months: list[Point], subject: str, seg
          _evidence(s, metric, "month", rows, series), seg, (months[0].first, months[-1].last))
 
 
+def _lower(label: str) -> str:
+    return label[:1].lower() + label[1:]
+
+
+def _groups(by: str) -> tuple[str, str]:
+    """The noun of a member of a breakdown by more than one dimension, one and many.
+
+    Two dimensions give pairs: "region and store format pair(s)". More give combinations."""
+    parts = by.split(" and ")
+    if len(parts) == 2:
+        words = " and ".join(_lower(x) for x in parts)
+        return f"{words} pair", f"{words} pairs"
+    return f"combination of {by}", f"combinations of {by}"
+
+
+def _member_text(m: Member) -> dict:
+    """The member as the text names it: "South and Outlet" for a pair, not "South · Outlet"."""
+    if len(m.keys) < 2:
+        return {"member": m.label}
+    return {"member": " and ".join(value_label(k, v) for k, v in m.keys.items()), "pair": True}
+
+
 def _plural(noun: str) -> str:
     """``region`` -> ``regions``, ``category`` -> ``categories``, ``day`` -> ``days``."""
     if noun.endswith("y") and noun[-2:-1] not in "aeiou":
@@ -880,8 +945,9 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
     if n < 2:
         return
     if len(s.query.dimensions) > 1:
-        # "the 20 combinations of Region and Fraud type", not "the 20 region and Fraud types".
-        noun, nouns = f"combination of {by}", f"combinations of {by}"
+        # "the 11 region and store format pairs", not "the 11 combinations of Region and
+        # Store format" or "the 11 region and Store formats".
+        noun, nouns = _groups(by)
     else:
         noun = by[:1].lower() + by[1:]
         nouns = _plural(noun)
@@ -896,7 +962,7 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
         if which == "min" and m.value == 0 and m not in named:
             continue  # "No fraud had the lowest fraud loss ($0.00)" says nothing
         extremes.append(m)
-        params = {"member": m.label, "fact": m.fact, "share": m.share, "total": total,
+        params = {**_member_text(m), "fact": m.fact, "share": m.share, "total": total,
                   "population": population, "which": which, "noun": noun, "nouns": nouns,
                   "metric": metric_l, "where": where, "better": better, "count": count}
         # With no named member, the breakdown's leader comes before the plain total (80).
@@ -913,7 +979,7 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
         for m in dict.fromkeys([*named, *members[1:TOP]]):
             if m.fact in ends or (m is members[-1] and m not in named):
                 continue  # the extreme claim already says "the highest" or "the lowest"
-            params = {"member": m.label, "fact": m.fact, "share": m.share, "population": population,
+            params = {**_member_text(m), "fact": m.fact, "share": m.share, "population": population,
                       "nouns": nouns, "metric": metric_l, "where": where, "better": better,
                       "count": count}
             # A named member's rank leads the section: "West had the lowest fraud loss of the 4 regions".
@@ -941,10 +1007,10 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
             continue
         score = (1000 if m in named else 0) + 20 + 50 * (value or 0)
         _add(s, score, "share", f"{s.ref}.share.{metric}.{_slug(m.label)}",
-             {"member": m.label, "fact": m.share, "whole": whole},
+             {**_member_text(m), "fact": m.share, "whole": whole},
              _evidence(s, metric, by, _neighbors(members, {m.fact})), seg | m.keys, s.out.period)
-    if n > MAX_POPULATION:
-        return
+    if n > MAX_POPULATION or len(s.query.dimensions) > 1:
+        return  # "South and Outlet's discount rate" reads badly; a pair has its rank instead
     other = next((m for m in named if m is not members[0]), members[1])
     top = members[0]
     if other.value > 0:
@@ -961,9 +1027,61 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
              seg | other.keys, s.out.period)
 
 
-def _row_members(s: _Section, metric: str) -> list[Member]:
+SINGLE_SPREAD = 1.25  # a dimension alone leads when its highest member is 1.25x its lowest
+SINGLE_SCORE = 88  # above the leader of the pairs (85) and the total (80)
+
+
+def _single_claims(s: _Section, metric: str, seg: dict[str, str]) -> None:
+    """For a breakdown by two dimensions, the claims of the dimension alone that splits the
+    members most: its highest member, and its highest against its lowest.
+
+    Example: "Outlet had the highest discount rate of the 3 store formats (23.05%)" and
+    "Outlet's discount rate (23.05%) was 2.1x Standard's (11.04%)"."""
+    best = None
+    for i, dimension in enumerate(s.query.dimensions):
+        ref = f"{s.ref}_by{i}"
+        if ref not in s.results:
+            continue
+        members = sorted(_row_members(s, metric, ref), key=lambda m: -m.value)
+        if len(members) < 2 or members[-1].value <= 0 or len(members) > MAX_POPULATION:
+            continue
+        spread = members[0].value / members[-1].value
+        if best is None or spread > best[0]:
+            best = (spread, dimension, members)
+    if best is None:
+        return
+    spread, dimension, members = best
+    label = s.main.metric_meta[metric]["label"]
+    metric_l = _lower(label)
+    noun = _lower(s.main.labels.get(dimension, dimension))
+    where = _where(seg)
+    score = SINGLE_SCORE if spread >= SINGLE_SPREAD else 40
+    population = [m.fact for m in members]
+    by = s.main.labels.get(dimension, dimension)
+    top, low = members[0], members[-1]
+    slug = _slug(dimension)
+    if sum(m.value == top.value for m in members) == 1:
+        params = {"member": top.label, "fact": top.fact, "share": None, "total": None,
+                  "population": population, "which": "max", "noun": noun, "nouns": _plural(noun),
+                  "metric": metric_l, "where": where, "better": None,
+                  "count": s.main.metric_meta[metric].get("format") == "count"}
+        _add(s, score, "extreme", f"{s.ref}.single.{slug}.extreme.max.{metric}", params,
+             _evidence(s, metric, by, _neighbors(members, {top.fact})), seg | top.keys, s.out.period)
+    ratio = f"{s.ref}.derived.{metric}.ratio.{slug}.{_slug(top.label)}.{_slug(low.label)}"
+    r = top.value / low.value
+    _derived(s, ratio, f"{label}: {top.label} to {low.label}", r, metric,
+             f"{top.label} divided by {low.label}", formatted=f"{r:.1f}×" if r >= 1.1 else f"{r:.2f}×")
+    params = {"a": top.fact, "b": low.fact, "ratio": ratio, "a_label": top.label,
+              "b_label": low.label, "metric": metric_l}
+    _add(s, score - 1, "compare", f"{s.ref}.single.{slug}.compare.{metric}", params,
+         _evidence(s, metric, by, _neighbors(members, {top.fact, low.fact})), seg | low.keys,
+         s.out.period)
+
+
+def _row_members(s: _Section, metric: str, ref: str | None = None) -> list[Member]:
     """The members of a breakdown with no time column: one fact per row."""
-    prefix = f"{s.ref}.{metric}."
+    ref = ref or s.ref
+    prefix = f"{ref}.{metric}."
     out = []
     for fact in s.facts.values():
         if not fact.id.startswith(prefix) or fact.binding is None or fact.binding.share:
@@ -972,7 +1090,7 @@ def _row_members(s: _Section, metric: str) -> list[Member]:
             continue
         keys = {k: v for k, v in fact.binding.keys.items() if v is not None}
         label = " · ".join(value_label(k, v) for k, v in keys.items())
-        share = f"{s.ref}.{metric}.share.{fact.id[len(prefix):]}"
+        share = f"{ref}.{metric}.share.{fact.id[len(prefix):]}"
         out.append(Member(label, keys, fact.id, float(fact.value), share if share in s.facts else None))
     return out
 
@@ -1077,7 +1195,7 @@ def _total_subject(query: Query, main: Result, meta: dict, where: str) -> str | 
     if not query.dimensions:
         return None
     by = " and ".join(main.labels.get(d, d) for d in query.dimensions)
-    whole = f"combinations of {by}" if len(query.dimensions) > 1 else _plural(by[:1].lower() + by[1:])
+    whole = _groups(by)[1] if len(query.dimensions) > 1 else _plural(by[:1].lower() + by[1:])
     label = meta["label"]
     return f"Total {label[:1].lower() + label[1:]}{where} across all {whole}"
 
@@ -1102,7 +1220,7 @@ def claims_for(
     s = _Section(query, ref, results, {f.id: f for f in facts}, question, counted, out,
                  focus=tuple(focus))
     main = s.main
-    seg = _segment(query)
+    seg = segment_of(query)
     where = _where(seg)
     broken = bool(query.dimensions) or query.is_time_series
     total_ref = f"{ref}_total" if broken else ref
@@ -1139,8 +1257,9 @@ def claims_for(
             # Only the query's own bounds name a period in the text. The data's span moves
             # with new data, and the claim's words must not change when only the value does.
             bounds = _query_bounds(query)
-            params = {"subject": subject, "plural": _plural_label(meta["label"]), "fact": total_id,
-                      "period": month_range(*bounds) if bounds else None}
+            params = {"subject": _total_subject(query, main, meta, where) or subject,
+                      "plural": _plural_label(meta["label"]), "fact": total_id,
+                      "when": when(*bounds) if bounds else None}
             _add(s, 80 - n, "value", f"{ref}.value.{metric}", params,
                  _evidence(s, metric, None, [EvidenceRow(label=subject, fact=total_id, highlight=True)]),
                  seg, period)
@@ -1166,6 +1285,7 @@ def claims_for(
             members = _row_members(s, metric)
             if not limited:
                 _population_claims(s, metric, members, by, total_id if total_id in s.facts else None, seg)
+                _single_claims(s, metric, seg)
         elif member_cols and time is not None:
             _member_series_claims(s, metric, member_cols, source, additive, limited, total_id, seg)
 
@@ -1320,7 +1440,7 @@ def _member_fact(facts: dict[str, Fact], ref: str, metric: str, label: str) -> s
 def _scope(definition: dict) -> str:
     """The filter values of a section, as people read them: "Web", or "all" with no filter."""
     query = Query.model_validate(definition)
-    return ", ".join(value_label(m, v) for m, v in _segment(query).items()) or "all"
+    return ", ".join(value_label(m, v) for m, v in segment_of(query).items()) or "all"
 
 
 def cross_claim(this: tuple[str, str], earlier: tuple[str, str], metric_label: str,

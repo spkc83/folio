@@ -20,11 +20,24 @@ export type SectionSlots = {
 
 export const CODE_NOTE = "Written by code: the model's draft did not pass the checks.";
 
+/** Why code wrote the words, in plain words: the check that the model's last draft failed. */
+const CODE_REASON = {
+  claims: "Written by code: the model's draft stated a value or a finding that the checks could not prove.",
+  style: "Written by code: the model's draft broke a writing rule, for example a sentence that was too long.",
+  judge: "Written by code: a second model found that the draft added a finding or did not answer the question.",
+  format: "Written by code: the model's answer was not in the required form.",
+} as const;
+
+export function codeNote(section: Section): string {
+  const reason = section.review?.reason;
+  return reason ? CODE_REASON[reason] : CODE_NOTE;
+}
+
 /** Who wrote the words, and whether the new data still supports them. */
 function SectionNotes({ section, onRewrite }: { section: Section; onRewrite?: (sectionId: string) => void }) {
   return (
     <>
-      {section.narration === "code" && <p className="meta narration-note">{CODE_NOTE}</p>}
+      {section.narration === "code" && <p className="meta narration-note">{codeNote(section)}</p>}
       {(section.stale_claims?.length ?? 0) > 0 && (
         <div className="warn stale-banner" role="status">
           <p>Some sentences in this section are no longer true with the new data.</p>

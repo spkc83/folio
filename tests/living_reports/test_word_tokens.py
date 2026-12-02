@@ -35,11 +35,10 @@ def test_a_middle_rank_gives_its_place():
     assert east.word == "2nd highest"
 
 
-def test_a_change_gives_its_direction():
+def test_a_change_has_no_word():
+    # "rose sharply from 9.11% to 13.18%" names no periods: the writer cites the whole claim.
     claims, _ = _claims(series_case())
-    (change, *_) = by_kind(claims, "change")
-    assert change.word in ("rose", "rose sharply", "fell", "fell sharply", "stayed flat")
-    assert change.word.startswith("rose")  # West: $2.11M in 2024 H1 to $2.63M in 2025 Jul–Nov
+    assert all(c.word is None for c in by_kind(claims, "change"))
 
 
 def test_a_target_gives_below_or_above():

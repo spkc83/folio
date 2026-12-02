@@ -91,7 +91,7 @@ def test_a_plural_metric_label_takes_were():
 def test_a_singular_metric_label_takes_was():
     query, results, facts = channel_case()
     out = claims_for(query, "q1", results, facts)
-    assert "Fraud rate was 2.61%" in _texts(out, facts, "value")
+    assert "Total fraud rate across all sales channels was 2.61%" in _texts(out, facts, "value")
 
 
 def test_a_direction_claim_fails_its_check_when_the_direction_changes():

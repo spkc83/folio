@@ -73,7 +73,8 @@ def test_a_section_that_code_wrote_has_fixed_wording(ctx, fake_llm):
     fake_llm.push(routed(LOSS_BY_CHANNEL), bad, bad, bad)
     section = ctx.reports.get(answer("Where?", None, ctx).report_id).spec.sections[0]
     assert section.narration == "code"
-    assert section.review == Review(wording="code", omissions="none")
+    # "Loss rose 38%." has a number that no claim gives: the reason is "claims".
+    assert section.review == Review(wording="code", omissions="none", reason="claims")
 
 
 def test_a_rewrite_reviews_the_new_words(ctx, fake_llm, judge):
@@ -125,4 +126,5 @@ def test_a_refresh_with_new_values_marks_the_review_outdated(orders_file, fake_l
         fake_llm.push({"claims": []})
         client.post("/api/sources/duckdb_demo/advance")
         review = client.get(f"/api/reports/{rid}").json()["spec"]["sections"][0]["review"]
-    assert review == {"wording": "model", "omissions": "model", "model": "ollama/d3:4b", "outdated": True}
+    assert review == {"wording": "model", "omissions": "model", "model": "ollama/d3:4b", "outdated": True,
+                      "reason": None}

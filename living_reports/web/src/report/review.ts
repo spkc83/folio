@@ -29,3 +29,20 @@ export function omissionText(section: Section): string {
   if (review?.omissions !== "model") return NOT_REVIEWED;
   return review.outdated ? OUTDATED : REVIEWED;
 }
+
+/**
+ * The check of the words around one claim, for its evidence drawer. The claim itself is
+ * proven; this line says, without alarm, how the rest of the paragraph was checked.
+ */
+export function aroundText(section: Section): string {
+  const review = section.review;
+  const wording = review?.wording ?? (section.narration === "code" ? "code" : "none");
+  if (wording === "connectors") return "The other words of the paragraph only connect the claims. Code checked them.";
+  if (wording === "code") return "Code wrote the other words of the paragraph.";
+  if (wording === "model") {
+    return review?.outdated
+      ? "A second model read the other words of the paragraph before the data changed."
+      : "A second model read the other words of the paragraph. Code did not check them.";
+  }
+  return "No one checked the other words of the paragraph.";
+}

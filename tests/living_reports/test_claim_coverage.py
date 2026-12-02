@@ -38,7 +38,7 @@ def test_a_trend_names_its_flat_steps():
                              "definition": "", "better": "higher"}}
     out, facts = monthly(MARGIN, meta, "gross_margin")
     assert texts(out, facts, "trend") == [
-        "Gross margin fell in 1 of 5 months and was flat (within 2%) in 4: 34.06% in Jun 2025, "
+        "Gross margin fell in 1 of the 5 months after Jun 2025 and was flat in 4: 34.06% in Jun 2025, "
         "30.97% in Jul 2025, 31.16% in Aug 2025, 31.01% in Sep 2025, 30.90% in Oct 2025, "
         "31.10% in Nov 2025"]
 
@@ -105,7 +105,7 @@ def test_a_rate_over_many_months_rolls_up_to_quarters_and_keeps_the_reorganizati
 def test_without_the_rollup_a_rate_shows_only_its_last_months():
     out, facts = reorg_case(rollup=False)
     assert texts(out, facts, "change") == [
-        "Fraud rate was flat (within 2%) from 3.00% in Jun 2025 to 3.00% in Nov 2025"]
+        "Fraud rate was flat from 3.00% in Jun 2025 to 3.00% in Nov 2025"]
 
 
 def test_a_peak_falls_back_on_both_sides():
@@ -119,7 +119,9 @@ YEAR = "orders.order_created_date:year"
 REGION = "dealers.region"
 
 
-def test_a_breakdown_by_year_knows_its_last_year_is_partial():
+def test_a_sum_over_a_partial_last_year_makes_no_change_claim():
+    """$1.6M over Jan–Nov 2025 against $1.0M over all of 2024 compares 11 months with 12: a sum
+    over a partial period is not comparable, so no change claim ends in it."""
     query = Query(metrics=["fraud_loss"], dimensions=[REGION],
                   time=TimeRange(start=date(2024, 1, 1), end=date(2025, 12, 1), grain="year"))
     main = result([REGION, YEAR, "fraud_loss"],
@@ -132,6 +134,6 @@ def test_a_breakdown_by_year_knows_its_last_year_is_partial():
     results = {"q1": main, "q1_total": total, "q1_months": by_month}
     facts = [*to_facts(main, "q1"), *to_facts(total, "q1_total")]
     out = claims_for(query, "q1", results, facts)
-    assert any(readable(c.text, out.facts(facts)).startswith(
-        "Fraud loss for West rose from $1.0M in 2024 to $1.6M in Jan–Nov 2025, a partial period")
-        for c in by_kind(out.claims, "change"))
+    changes = [readable(c.text, out.facts(facts)) for c in by_kind(out.claims, "change")]
+    assert not any("partial period" in t for t in changes)
+    assert not any(c.id.endswith(".partial") for c in out.claims)

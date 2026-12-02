@@ -169,6 +169,15 @@ test("a section written by code says so", () => {
   expect(notes[0].closest("section")!.textContent).toContain("West over time");
 });
 
+test("a section written by code gives the reason in plain words", () => {
+  const data = claimsPayload();
+  const code = data.spec.sections.find((s) => s.narration === "code")!;
+  code.review = { wording: "code", omissions: "none", reason: "claims" };
+  renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
+  expect(screen.getByText(
+    "Written by code: the model's draft stated a value or a finding that the checks could not prove.")).toBeTruthy();
+});
+
 test("a recommendation is labeled and cites its basis", async () => {
   const user = userEvent.setup();
   renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />);

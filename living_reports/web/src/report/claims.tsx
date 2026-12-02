@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useId, useMemo, useRef, useStat
 import type { Claim, Section, Spec } from "../lib/api";
 import { FactsContext } from "./context";
 import { EvidenceDrawer } from "./EvidenceDrawer";
-import { wordingText } from "./review";
+import { aroundText } from "./review";
 import { verdictOf, VERDICT_TEXT, type Verdict } from "./verdict";
 
 /**
@@ -82,7 +82,7 @@ export function ClaimsProvider({ spec, children }: { spec: Spec; children: React
   return (
     <ClaimsContext.Provider value={value}>
       {children}
-      {claim && <EvidenceDrawer id={drawerId} claim={claim} number={value.numbers[claim.id] ?? null} stale={value.stale.has(claim.id)} around={home ? wordingText(home) : undefined} onClose={close} />}
+      {claim && <EvidenceDrawer id={drawerId} claim={claim} number={value.numbers[claim.id] ?? null} stale={value.stale.has(claim.id)} around={home ? aroundText(home) : undefined} onClose={close} />}
     </ClaimsContext.Provider>
   );
 }

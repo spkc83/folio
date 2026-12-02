@@ -192,7 +192,7 @@ export function EvidenceDrawer({ id, claim, number, stale, onClose, around }: Pr
       </div>
       <p className="drawer-claim"><ClaimText claim={claim} /></p>
       <p className="verdict" data-verdict={verdict}>{VERDICT_TEXT[verdict]}</p>
-      {around && <p className="drawer-p wording-check">The words around it: {around}</p>}
+      {around && <p className="drawer-p wording-check">{around}</p>}
 
       <h3 className="drawer-h">What was counted</h3>
       <p className="drawer-p">{evidence.counted}</p>

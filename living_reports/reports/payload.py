@@ -78,16 +78,31 @@ def periods(
     A bounded query compares ``[start, end)`` with the same number of months before it. An
     unbounded query compares its last twelve months with the twelve before. Any other case
     has no previous period that the month grain can state exactly.
+
+    When the data ends before ``end``, the current period stops at the data, and the previous
+    period has the same months one query length earlier. Example: 2025 with data to November
+    compares Jan–Nov 2025 with Jan–Nov 2024, not 11 months with 12.
     """
     if start is not None and end is not None:
         if start.day != 1 or end.day != 1 or end <= start:
             return None
-        return (start, end), (_shift(start, -_month_span(start, end)), start)
+        span = _month_span(start, end)
+        stop = data_end(end, months)
+        return (start, stop), (_shift(start, -span), _shift(stop, -span))
     if start is not None or end is not None or len(months) < 24:
         return None
     last = date.fromisoformat(max(months))
     first = _shift(last, -11)
     return (first, _shift(last, 1)), (_shift(first, -12), first)
+
+
+def data_end(end: date, months: list[str]) -> date:
+    """The exclusive end of the months that the data has, when it is before ``end``."""
+    if not months:
+        return end
+    last = date.fromisoformat(str(max(months))[:10])
+    stop = _shift(date(last.year, last.month, 1), 1)
+    return stop if stop < end else end
 
 
 def period_label(start: date, end: date) -> str:

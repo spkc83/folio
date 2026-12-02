@@ -75,18 +75,16 @@ def test_the_series_rolls_up_to_half_years_with_derived_facts():
     assert last.label == "Fraud loss for West · Jul–Nov 2025"
 
 
-def test_a_change_compares_full_periods_and_names_a_partial_one():
+def test_a_change_of_a_sum_compares_full_periods_only():
     query, results, facts = series_case()
     out = claims_for(query, "q2", results, facts)
     known = out.facts(facts)
-    full, partial = sorted(by_kind(out.claims, "change"), key=lambda c: c.id.endswith(".partial"))
+    (full,) = by_kind(out.claims, "change")
     assert readable(full.text, known) == "Fraud loss for West rose from $2.1M in 2024 H1 to $2.2M in 2025 H1 (+5.2%)"
-    # +24.6% is past the "sharply" line, but "sharply" never spans a partial period.
-    assert readable(partial.text, known) == (
-        "Fraud loss for West rose from $2.1M in 2024 H1 to $2.6M in Jul–Nov 2025, a partial period (+24.6%)")
-    assert partial.period == ("2024-01-01", "2025-11-30")
-    assert [(p.label, p.partial) for p in partial.evidence.series] == [
-        ("2024 H1", False), ("2024 H2", False), ("2025 H1", False), ("Jul–Nov 2025", True)]
+    # $2.6M over Jul–Nov 2025 is 5 months against 6: a sum over a partial period is not
+    # comparable, so no change ends in it. The evidence still shows the partial period.
+    assert [(p.label, p.partial) for p in full.evidence.series] == [
+        ("2024 H1", False), ("2024 H2", False), ("2025 H1", False)]
 
 
 def test_every_candidate_checks_and_a_changed_value_fails_the_check():
@@ -159,12 +157,13 @@ def test_a_tie_is_not_called_highest():
     assert any("tied for 1st" in t for t in texts)
 
 
-def test_flat_within_two_percent():
+def test_flat_within_two_percent_says_flat_without_the_threshold():
     query = Query(metrics=["fraud_loss"], time=TimeRange(grain="month"))
     main = result([MONTH, "fraud_loss"], [["2024-01-01", 100.0], ["2024-02-01", 101.0]], [MONTH])
     out = claims_for(query, "q1", {"q1": main}, to_facts(main, "q1"))
     (change,) = by_kind(out.claims, "change")
-    assert "was flat (within 2%)" in readable(change.text, out.facts(to_facts(main, "q1")))
+    text = readable(change.text, out.facts(to_facts(main, "q1")))
+    assert "was flat from $100.00 in Jan 2024" in text and "2%" not in text
 
 
 def test_member_series_of_a_breakdown_over_months():
@@ -235,7 +234,7 @@ def test_value_label_uses_the_display_labels():
     assert value_label(None, "bust_out") == "Bust out"  # no member: no table, plain words
 
 
-def test_a_two_dimension_rank_names_combinations():
+def test_a_two_dimension_rank_names_pairs():
     pairs = [("West", "identity_theft", 4.0), ("West", "bust_out", 3.0), ("East", "identity_theft", 2.0),
              ("East", "bust_out", 1.0), ("South", "identity_theft", 0.5)]
     query = Query(metrics=["fraud_loss"], dimensions=["dealers.region", "orders.fraud_type"])
@@ -246,9 +245,13 @@ def test_a_two_dimension_rank_names_combinations():
              *share_facts(main, "fraud_loss", "q1", total)]
     out = claims_for(query, "q1", {"q1": main, "q1_total": total}, facts)
     texts = [readable(c.text, out.facts(facts)) for c in out.claims]
-    assert any("ranked 2nd of the 5 combinations of Region and Fraud type by fraud loss" in t for t in texts)
-    assert any("had the highest fraud loss of the 5 combinations of Region and Fraud type" in t for t in texts)
-    assert not any("region and Fraud types" in t for t in texts)
+    assert any(t.startswith("West and Bust-out ranked 2nd of the 5 region and fraud type pairs by fraud loss")
+               for t in texts)
+    assert any(t.startswith("West and Identity theft had the highest fraud loss of the 5 region and fraud type pairs")
+               for t in texts)
+    assert not any(" · " in t or "combinations" in t for t in texts)
+    # A pair gets no comparison claim: "West and Identity theft's fraud loss" reads badly.
+    assert by_kind(out.claims, "compare") == []
 
 
 def test_quarter_labels_read_q_then_year():

@@ -44,7 +44,8 @@ def test_model_prompt_lists_claims_but_no_raw_rows(ctx, fake_llm):
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), WORDS)
     answer("Where is the loss?", None, ctx)
     prompt = fake_llm.prompts[1]
-    assert "- q1.value.fraud_loss: Fraud loss was $" in prompt and "O123" not in prompt
+    assert "- q1.value.fraud_loss: Total fraud loss across all sales channels was $" in prompt
+    assert "O123" not in prompt
     assert "What was counted: Fraud loss · by Sales channel · Jan 2024 – " in prompt
     assert "| Sales channel | Fraud loss |" in prompt
 
@@ -417,7 +418,7 @@ def test_the_judge_reads_the_brief_and_the_rendered_claims(ctx, fake_llm, judge_
     assert answer("Where?", None, ctx).kind == "report"
     (state,) = judge_server.states
     # Code prepends the first claim (the leader), then the draft follows.
-    assert state["text"].startswith("[App had the highest fraud loss of the 4 sales channels") and "In short, [Fraud loss was $" in state["text"]
+    assert state["text"].startswith("[App had the highest fraud loss of the 4 sales channels") and "In short, [Total fraud loss across all sales channels was $" in state["text"]
     assert "Claims (each one is checked against the data):" in state["brief"]
     assert state["question"] == "Where?"
 
@@ -479,7 +480,7 @@ def test_a_follow_up_brief_names_the_earlier_sections(ctx, fake_llm):
                   {**WORDS, "paragraphs": ["{claim:q2.value.order_count}."], "heading": "Volume"})
     answer("And volume?", rid, ctx)
     assert "Earlier sections:\n- Where the loss is: App had the highest fraud loss of the 4 sales channels" in fake_llm.prompts[-1]
-    assert "; Fraud loss was $" in fake_llm.prompts[-1]
+    assert "; Total fraud loss across all sales channels was $" in fake_llm.prompts[-1]
 
 
 def test_the_numbers_stage_runs_before_the_writer(ctx, fake_llm):
@@ -561,7 +562,7 @@ def test_code_text_for_a_named_segment_includes_the_breakdown_leader(ctx, fake_l
 
 def test_a_raw_number_repair_note_names_the_token_to_write(ctx, fake_llm):
     """Decoding is deterministic: only a specific repair note can change the next draft."""
-    copied = {**WORDS, "paragraphs": ["Fraud loss was $9.9M in all."]}
+    copied = {**WORDS, "paragraphs": ["Total fraud loss across all sales channels was $9.9M."]}
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), copied, CITED)
     answer("Where?", None, ctx)
     first, second = fake_llm.prompts[1], fake_llm.prompts[2]

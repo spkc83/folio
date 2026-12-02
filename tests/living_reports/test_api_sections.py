@@ -162,9 +162,9 @@ def test_blocks_route_needs_rights_and_one_action(client, rid):
     assert client.post(url, json={"order": [0], "remove": 0}).status_code == 422
     assert client.post(url, json={}).status_code == 422
     assert client.post(url, json={"order": [0, 0, 0, 0]}).json()["detail"] == "order must list every block once"
-    n = len(version(client, rid)["spec"]["sections"][0]["blocks"])
-    assert client.post(url, json={"order": list(reversed(range(n)))}).json()["kind"] == "ok"
-    assert version(client, rid)["spec"]["sections"][0]["blocks"][0]["type"] == "bars"
+    types = [b["type"] for b in version(client, rid)["spec"]["sections"][0]["blocks"]]
+    assert client.post(url, json={"order": list(reversed(range(len(types))))}).json()["kind"] == "ok"
+    assert [b["type"] for b in version(client, rid)["spec"]["sections"][0]["blocks"]] == types[::-1]
 
 
 # Final review fixes.

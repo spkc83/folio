@@ -111,6 +111,10 @@ class Review(_Strict):
     omissions: Literal["model", "none"]
     model: str | None = None
     outdated: bool = False
+    # Why code wrote the words (wording "code"): the last draft stated something that no claim
+    # proves ("claims"), broke a writing rule ("style"), failed the judge ("judge"), or was
+    # not valid output ("format").
+    reason: Literal["claims", "style", "judge", "format"] | None = None
 
 
 class Section(_Strict):

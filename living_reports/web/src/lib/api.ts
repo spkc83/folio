@@ -63,6 +63,8 @@ export type Review = {
   model?: string | null;
   /** A refresh changed a value after the review. */
   outdated?: boolean;
+  /** Why code wrote the words: the last draft failed this check. */
+  reason?: "claims" | "style" | "judge" | "format" | null;
 };
 
 export type Section = {

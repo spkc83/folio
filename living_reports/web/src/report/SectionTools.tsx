@@ -120,8 +120,9 @@ function SectionFollowUps({ section, def, onAsk }: { section: Section; def: Quer
   const queries = useContext(QueriesContext);
   const { setComparing } = useScope();
   if (!vocabulary) return null;
-  const line = section.blocks.find((b) => b.type === "line");
   const ref = sectionRef(section.id);
+  // Only the section's own line can compare periods: a supporting series line has no query.
+  const line = section.blocks.find((b) => b.type === "line" && b.query_ref === ref);
   const items = followUps(def, vocabulary, queries[ref], Boolean(line), section.follow_ups);
   return <FollowUps items={items} onAsk={onAsk}
     onCompare={() => { if (line && "query_ref" in line) setComparing(line.query_ref, true); }} />;
