@@ -1,0 +1,28 @@
+# Agent loop eval, payments demo: does a "why" answer state the planted cause (demos/fraud.py)?
+# Preregistration: docs/living-reports-evals/agent-loop-eval-preregistration.md.
+# any_of matches the cause; effect matches the effect that the question names. fraud.w2 has two planted causes; either counts.
+stories:
+  - id: fraud.w1
+    effect:
+      - {kinds: [change, trend, extreme], metric: fraud_rate, segment: {merchants.merchant_category: Digital goods}, direction: up}
+    text: The Digital goods fraud rate jumps in August 2025 because of a card-testing burst.
+    any_of:
+      - {kinds: [change, trend], metric: fraud_cases, segment: {transactions.fraud_type: Card testing}, direction: up}
+      - {kinds: [change, trend], metric: fraud_rate, segment: {transactions.fraud_type: Card testing}, direction: up}
+      - {kinds: [extreme], metric: fraud_cases, segment: {transactions.fraud_type: Card testing}, direction: up}
+      - {kinds: [extreme], metric: fraud_rate, segment: {transactions.fraud_type: Card testing}, direction: up}
+  - id: fraud.w2
+    effect:
+      - {kinds: [change, trend], metric: fraud_rate, direction: up}
+      - {kinds: [change, trend], metric: fraud_cases, direction: up}
+    text: The fraud rate rises in 2025 because Contactless fraud rises in every quarter (and the August card-testing burst).
+    any_of:
+      - {kinds: [change, trend], metric: fraud_rate, segment: {transactions.channel: Contactless}, direction: up}
+      - {kinds: [change, trend], metric: fraud_cases, segment: {transactions.channel: Contactless}, direction: up}
+      - {kinds: [change, trend], metric: fraud_cases, segment: {transactions.fraud_type: Card testing}, direction: up}
+      - {kinds: [change, trend], metric: fraud_rate, segment: {transactions.fraud_type: Card testing}, direction: up}
+questions:
+  - {story: fraud.w1, level: direct, question: "Why did the Digital goods fraud rate jump in August 2025?"}
+  - {story: fraud.w1, level: topic, question: "What caused the spike in fraud in August 2025?"}
+  - {story: fraud.w2, level: direct, question: "Why did the fraud rate rise in 2025?"}
+  - {story: fraud.w2, level: topic, question: "What is behind the growth in fraud cases?"}

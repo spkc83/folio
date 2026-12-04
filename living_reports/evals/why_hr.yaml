@@ -1,0 +1,22 @@
+# Agent loop eval, HR demo: does a "why" answer state the planted cause (demos/hr.py)?
+# Preregistration: docs/living-reports-evals/agent-loop-eval-preregistration.md.
+# any_of matches the cause; effect matches the effect that the question names.
+stories:
+  - id: hr.w1
+    effect:
+      - {kinds: [change, trend], metric: attrition_rate, segment: {employees.department: Engineering}, direction: up}
+    text: Engineering attrition rises in 2025 because Engineering Junior attrition about triples from April 2025.
+    any_of:
+      - {kinds: [change, trend], metric: attrition_rate, segment: {employees.department: Engineering, employees.job_level: Junior}, direction: up}
+      - {kinds: [extreme], metric: attrition_rate, segment: {employees.department: Engineering, employees.job_level: Junior}, direction: up}
+  - id: hr.w2
+    effect:
+      - {kinds: [change, trend], metric: employee_count, direction: down}
+    text: Headcount falls in the second half of 2025 because new hires fall by about 70% (a hiring freeze).
+    any_of:
+      - {kinds: [change, trend], metric: new_hires, direction: down}
+questions:
+  - {story: hr.w1, level: direct, question: "Why did Engineering attrition rise in 2025?"}
+  - {story: hr.w1, level: topic, question: "What is driving attrition up?"}
+  - {story: hr.w2, level: direct, question: "Why did the number of employees fall in the second half of 2025?"}
+  - {story: hr.w2, level: topic, question: "Why is headcount shrinking?"}

@@ -42,6 +42,9 @@ class Story(BaseModel):
     # False when no claim kind can state the story: it is never surfaced, and it names a gap.
     expressible: bool = True
     any_of: list[StoryRule] = []
+    # The agent loop eval: any_of matches the cause, and effect matches the effect that the
+    # question names (agent-loop-eval-preregistration.md).
+    effect: list[StoryRule] = []
 
 
 class InsightQuestion(BaseModel):

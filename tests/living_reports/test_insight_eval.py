@@ -98,3 +98,22 @@ def test_each_demo_has_five_stories_and_three_questions_each(demo):
     assert {q.story for q in questions} == set(stories)
     for sid in stories:
         assert sorted(q.level for q in questions if q.story == sid) == ["direct", "open", "topic"]
+
+
+@pytest.mark.parametrize("demo,count", [("retail", 3), ("fraud", 2), ("hr", 2)])
+def test_each_why_story_has_a_cause_an_effect_and_two_questions(demo, count):
+    """The agent loop eval files (agent-loop-eval-preregistration.md) name real ids only."""
+    import importlib
+
+    module = importlib.import_module(f"living_reports.demos.{demo}")
+    metrics = {m.name for m in module.METRICS}
+    members = {f"{ds}.{name}" for ds, d in module.DATASETS.items() for name, f in d.fields.items()
+               if f.label and not f.time}
+    stories, questions = load_insights(EVALS / f"why_{demo}.yaml")
+    assert len(stories) == count
+    for sid, story in stories.items():
+        assert story.any_of and story.effect
+        assert sorted(q.level for q in questions if q.story == sid) == ["direct", "topic"]
+        for rule in story.any_of + story.effect:
+            assert rule.metric in metrics
+            assert set(rule.segment) <= members

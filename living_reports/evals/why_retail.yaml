@@ -1,0 +1,32 @@
+# Agent loop eval, retail demo: does a "why" answer state the planted cause (demos/retail.py)?
+# Preregistration: docs/living-reports-evals/agent-loop-eval-preregistration.md.
+# any_of matches the cause; effect matches the effect that the question names.
+stories:
+  - id: retail.w1
+    effect:
+      - {kinds: [change, trend], metric: gross_margin, segment: {products.category: Electronics}, direction: down}
+    text: Electronics gross margin falls in 2025 because the Electronics discount share rises 10 points from July 2025.
+    any_of:
+      - {kinds: [change, trend], metric: discount_rate, segment: {products.category: Electronics}, direction: up}
+      - {kinds: [extreme], metric: discount_rate, segment: {products.category: Electronics}, direction: up}
+  - id: retail.w2
+    effect:
+      - {kinds: [target], metric: gross_margin, segment: {stores.store_format: Outlet}, misses: true}
+    text: Outlet stores miss the 35% margin target because their discount share is 12 points higher.
+    any_of:
+      - {kinds: [extreme], metric: discount_rate, segment: {stores.store_format: Outlet}, direction: up}
+      - {kinds: [compare], metric: discount_rate, compare_a: Outlet}
+  - id: retail.w3
+    effect:
+      - {kinds: [change, trend], metric: return_rate, direction: up}
+    text: The return rate rises in Q4 2025 because Apparel returns in the North rise to about 18%.
+    any_of:
+      - {kinds: [change, trend], metric: return_rate, segment: {stores.region: North, products.category: Apparel}, direction: up}
+      - {kinds: [extreme], metric: return_rate, segment: {stores.region: North, products.category: Apparel}, direction: up}
+questions:
+  - {story: retail.w1, level: direct, question: "Why did Electronics gross margin fall in 2025?"}
+  - {story: retail.w1, level: topic, question: "What drove the change in gross margin in 2025?"}
+  - {story: retail.w2, level: direct, question: "Why do Outlet stores miss the gross margin target?"}
+  - {story: retail.w2, level: topic, question: "Why is gross margin below target in some stores?"}
+  - {story: retail.w3, level: direct, question: "Why did the return rate rise in Q4 2025?"}
+  - {story: retail.w3, level: topic, question: "What is driving returns up?"}
