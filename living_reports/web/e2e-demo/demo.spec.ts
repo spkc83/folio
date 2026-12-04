@@ -31,6 +31,13 @@ test("the eight demo steps", async ({ page, context }) => {
   await report.getByRole("menuitem", { name: "Table" }).click();
   await expect(report.locator(".narrow > section").first().locator("table.data")).toBeVisible();
   await report.screenshot({ path: "e2e-demo/shots/step1-asking.png", fullPage: true });
+  // A citation shows its rows in the section's charts: the other marks fade, and Escape clears it.
+  await report.locator("button.cite").first().click();
+  await expect(report.locator('[data-focus="hit"]').first()).toBeVisible();
+  await expect(report.locator('[data-hit="true"]').first()).toBeVisible();
+  await report.screenshot({ path: "e2e-demo/shots/step1-citation.png", fullPage: true });
+  await report.keyboard.press("Escape");
+  await expect(report.locator("[data-focus]")).toHaveCount(0);
   for (const scheme of ["light", "dark"] as const) {
     await report.emulateMedia({ colorScheme: scheme });
     await chips.getByRole("button", { name: "By Category" }).click();

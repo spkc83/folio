@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { columnLabel, type QueryView } from "../../lib/api";
+import { useCited, useFocus } from "../claims";
 import { ChartCard } from "./ChartCard";
 import { linear, niceTicks, tickFormat } from "./scale";
 import { num, periodLabel, shape, tickIndexes, type Series } from "./series";
@@ -23,7 +24,7 @@ type Props = {
   emphasis?: Emphasis;
   /** A drag, or Shift and an arrow key then Enter, selects a range of x values. */
   onBrush?: (a: string, b: string) => void;
-  footer?: ReactNode;
+  footer?: ReactNode; source?: ReactNode;
 };
 
 function emphasized(e: Emphasis): { xs: string[]; series: Series[] } {
@@ -40,7 +41,9 @@ function emphasized(e: Emphasis): { xs: string[]; series: Series[] } {
 }
 
 /** A line per series on a zero baseline, with an axis, a crosshair, and keyboard steps. */
-export function LineChart({ query, title, compare, emphasis, onBrush, footer }: Props) {
+export function LineChart({ query, title, compare, emphasis, onBrush, footer, source }: Props) {
+  const { on, hit } = useCited();
+  const focus = useFocus(query.points.map((p) => p.fact_id));
   const [at, setAt] = useState<number | null>(null);
   const [brush, setBrush] = useState<[number, number] | null>(null);
   const dragging = useRef(false);
@@ -109,7 +112,7 @@ export function LineChart({ query, title, compare, emphasis, onBrush, footer }: 
   };
 
   return (
-    <ChartCard title={heading} table={twin} footer={footer}
+    <ChartCard title={heading} table={twin} footer={footer} focus={focus} source={source}
       tools={compare && (
         <button type="button" aria-pressed={compare.pressed} onClick={compare.onToggle}>Compare with previous period</button>
       )}>
@@ -151,8 +154,20 @@ export function LineChart({ query, title, compare, emphasis, onBrush, footer }: 
               while (last >= 0 && num(s.points[last]) === null) last -= 1;
               return (
                 <g key={s.name}>
-                  <polyline fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" points={line.join(" ")} />
-                  {last >= 0 && series.length <= END_LABELS && (
+                  <polyline className="line-path" fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" points={line.join(" ")} />
+                  {on && s.points.map((p, i) => {
+                    const v = num(p);
+                    if (!p || v === null) return null;
+                    const isHit = hit(p.fact_id);
+                    return (
+                      <g key={p.fact_id} className="mark" data-hit={isHit}>
+                        <circle cx={x(i)} cy={y(v)} r={isHit ? 5 : 3} fill={s.color} />
+                        {isHit && <circle className="ring" cx={x(i)} cy={y(v)} r="9.5" fill="none" />}
+                        {isHit && <text className="hit-label" x={x(i)} y={y(v) - 14} fontSize="11" textAnchor="middle">{p.formatted}</text>}
+                      </g>
+                    );
+                  })}
+                  {last >= 0 && series.length <= END_LABELS && !on && (
                     <text x={x(last) + 6} y={y(num(s.points[last])!) + 4} fontSize="12" fontWeight="600" fill="var(--ink)">
                       {s.points[last]!.formatted}
                     </text>

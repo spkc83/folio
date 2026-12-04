@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { columnLabel, type Point, type QueryView } from "../../lib/api";
 import { pretty } from "./Bars";
+import { useFocus } from "../claims";
 import { ChartCard } from "./ChartCard";
 import { formatOf, formatValue, NO_DATA } from "./format";
 import { signedTicks, tickFormat } from "./scale";
@@ -11,7 +12,8 @@ import { Tooltip } from "./Tooltip";
 type Row = { label: string; before?: Point; after?: Point; change: number | null };
 
 /** The change for each member on a signed axis with a zero line. The sign is always in the text. */
-export function DeltaBars({ before, after, title }: { before: QueryView; after: QueryView; title: string }) {
+export function DeltaBars({ before, after, title, source }: { before: QueryView; after: QueryView; title: string; source?: ReactNode }) {
+  const focus = useFocus([...before.points, ...after.points].map((p) => p.fact_id));
   const [active, setActive] = useState<number | null>(null);
   const fmt = formatOf(after.points.find((p) => num(p) !== null)?.formatted ?? before.points[0]?.formatted ?? "");
   const signed = (v: number | null) => (v === null ? NO_DATA : `${v >= 0 ? "+" : ""}${formatValue(v, fmt)}`);
@@ -42,7 +44,7 @@ export function DeltaBars({ before, after, title }: { before: QueryView; after: 
   const hovered = active === null ? null : rows[active];
 
   return (
-    <ChartCard title={title} table={twin}>
+    <ChartCard title={title} table={twin} focus={focus} source={source}>
       {rows.length === 0 && <p className="empty">No data for this selection.</p>}
       <div className="barlist" role="group" aria-label={summary} onPointerLeave={() => setActive(null)}>
         {hovered && (

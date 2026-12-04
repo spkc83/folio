@@ -1,10 +1,11 @@
 import { useContext } from "react";
 import type { FactT, Section, Spec } from "../../lib/api";
-import { claimsInOrder, ClaimsProvider, hasClaims, OPENER, sectionClaims, useClaims, useVerdict, VerdictLine } from "../claims";
+import { claimsInOrder, ClaimsProvider, hasClaims, sectionClaims, useClaims, useVerdict, VerdictLine } from "../claims";
 import { FactsContext } from "../context";
-import { useMetricLabel } from "../EvidenceDrawer";
+import { useMetricLabel } from "../compare";
 import { omissionText, wordingText } from "../review";
 import { RichText } from "../RichText";
+import { dayText } from "../Source";
 
 const traced = (f: FactT) => f.state === "ok" && Boolean(f.query_hash);
 
@@ -38,13 +39,9 @@ function FactTable() {
   );
 }
 
-/** "30 Nov 2025" for an ISO date or time. */
-const dayText = (iso: string) =>
-  new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-
-/** One claim: verdict, sentence, the numbers it cites, and the way to its evidence. */
-function ClaimProof({ id }: { id: string }) {
-  const { claims, toggle } = useClaims();
+/** One claim: verdict, sentence, the numbers it cites, and the way to its data in the report. */
+function ClaimProof({ id, onShow }: { id: string; onShow?: (claimId: string) => void }) {
+  const { claims } = useClaims();
   const facts = useContext(FactsContext);
   const claim = claims[id];
   return (
@@ -54,7 +51,7 @@ function ClaimProof({ id }: { id: string }) {
       <ul className="cited" aria-label="Numbers cited">
         {(claim.facts ?? []).map((f) => <li key={f}>{facts[f] ? `${facts[f].label}: ${facts[f].formatted}` : "No data"}</li>)}
       </ul>
-      <button type="button" className="chip" {...{ [OPENER]: "" }} onClick={(e) => toggle(id, e.currentTarget)}>Open the evidence</button>
+      {onShow && <button type="button" className="chip" onClick={() => onShow(id)}>Show in the report</button>}
     </article>
   );
 }
@@ -123,16 +120,17 @@ function Auditors({ ids, sections }: { ids: string[]; sections: Section[] }) {
   );
 }
 
-/** Each claim of the report with its proof. An old report with no claims shows the fact table. */
-export function Evidence({ spec }: { spec?: Spec }) {
+/** Each claim of the report with its proof. An old report with no claims shows the fact table.
+ * `onShow` opens the Narrative with the claim's data selected in its charts. */
+export function Evidence({ spec, onShow }: { spec?: Spec; onShow?: (claimId: string) => void }) {
   if (!spec || !hasClaims(spec)) return <FactTable />;
   const ids = claimsInOrder(spec);
   return (
-    <ClaimsProvider spec={spec}>
+    <ClaimsProvider spec={spec} onPick={onShow}>
       <div className="kicker">Evidence</div>
       <h1 className="title">Claims and proof</h1>
       <SectionChecks spec={spec} />
-      <div className="claim-list narrow">{ids.map((id) => <ClaimProof key={id} id={id} />)}</div>
+      <div className="claim-list narrow">{ids.map((id) => <ClaimProof key={id} id={id} onShow={onShow} />)}</div>
       <Auditors ids={ids} sections={spec.sections} />
     </ClaimsProvider>
   );

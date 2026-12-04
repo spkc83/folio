@@ -1,9 +1,8 @@
-import { createContext, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Claim, Section, Spec } from "../lib/api";
-import { FactsContext } from "./context";
-import { EvidenceDrawer } from "./EvidenceDrawer";
-import { aroundText } from "./review";
+import { FactsContext, QueriesContext } from "./context";
 import { verdictOf, VERDICT_TEXT, type Verdict } from "./verdict";
+import "./evidence.css";
 
 /**
  * `{claim:id}` (the claim's whole sentence) or `{word:id}` (the claim's finding word in the
@@ -40,51 +39,104 @@ type ClaimsState = {
   /** Citation number by claim id. */
   numbers: Record<string, number>;
   stale: Set<string>;
-  openId: string | null;
-  /** The id of the drawer element, for `aria-controls`. */
-  drawerId: string;
-  /** Opens the drawer for a claim. Focus returns to `opener` when it closes. The same claim again closes it. */
-  toggle: (id: string, opener: HTMLElement) => void;
+  /** The fact ids that the report's charts draw (main charts and supporting charts). */
+  shown: Set<string>;
+  /** The selected citation: its rows show in the section's charts. */
+  activeId: string | null;
+  /** Selects a citation; the same one again clears it. `from` is the control, for scrolling. */
+  toggle: (id: string, from?: HTMLElement) => void;
+  /** Selects a citation, and keeps it selected when it is already. */
+  select: (id: string, from?: HTMLElement) => void;
 };
 
 const ClaimsContext = createContext<ClaimsState>({
-  claims: {}, numbers: {}, stale: new Set(), openId: null, drawerId: "", toggle: () => undefined,
+  claims: {}, numbers: {}, stale: new Set(), shown: new Set(), activeId: null, toggle: () => undefined, select: () => undefined,
 });
 
 export const useClaims = () => useContext(ClaimsContext);
 
-/** Marks an element that opens the drawer, so a press on it is not a click outside. */
-export const OPENER = "data-evidence-opener";
+/** The fact ids that a claim reads: its own facts and its highlighted comparison rows. */
+export function citedFacts(claim: Claim): Set<string> {
+  return new Set([...(claim.facts ?? []), ...(claim.evidence.rows ?? []).filter((r) => r.highlight).map((r) => r.fact)]);
+}
 
-/** The claims of one report, their citation numbers, and the one evidence drawer. */
-export function ClaimsProvider({ spec, children }: { spec: Spec; children: ReactNode }) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const drawerId = useId();
-  const close = useCallback(() => {
-    setOpenId(null);
-    const el = opener.current;
-    if (el?.isConnected) el.focus();
+/** The fact ids that a supporting chart draws: the first claim's series or rows. */
+export function supportingFacts(block: { claims: string[]; form?: "line" | "bars" }, claims: Record<string, Claim>): string[] {
+  return supportingMarks(block, claims).map((m) => m.fact);
+}
+
+/** The marks of a supporting chart: the first claim's series (a line), or the rows of all its
+ * claims in order of first use (bars of one breakdown). */
+export function supportingMarks(block: { claims: string[]; form?: "line" | "bars" }, claims: Record<string, Claim>): { label: string; fact: string }[] {
+  if (block.form !== "bars") return claims[block.claims[0]]?.evidence.series ?? [];
+  const rows = block.claims.flatMap((id) => claims[id]?.evidence.rows ?? []);
+  return rows.filter((r, i) => rows.findIndex((x) => x.fact === r.fact) === i);
+}
+
+/**
+ * The selected citation, for a chart: `on` while a selected citation has a value that a chart
+ * draws, and `hit` for each fact that it reads. A chart fades the other marks and rings the
+ * hits (owner, 2026-12-03). A claim that no chart draws, such as a section total, fades
+ * nothing: its value shows in the working line.
+ */
+export function useCited(): { on: boolean; hit: (factId: string) => boolean } {
+  const { claims, activeId, shown } = useClaims();
+  return useMemo(() => {
+    const claim = activeId ? claims[activeId] : undefined;
+    const ids = claim ? citedFacts(claim) : null;
+    const on = ids !== null && [...ids].some((f) => shown.has(f));
+    return { on, hit: (f: string) => Boolean(on && ids?.has(f)) };
+  }, [claims, activeId, shown]);
+}
+
+/** "hit" when the chart holds a cited fact, "miss" when a citation is on and it holds none. */
+export function useFocus(factIds: string[]): "hit" | "miss" | undefined {
+  const { on, hit } = useCited();
+  if (!on) return undefined;
+  return factIds.some(hit) ? "hit" : "miss";
+}
+
+/** The claims of one report, their citation numbers, and the selected citation. */
+export function ClaimsProvider({ spec, initial = null, onPick, children }: {
+  spec: Spec; initial?: string | null;
+  /** A view with no charts (the Decision brief, the Evidence view) sends a selected citation to the Narrative. */
+  onPick?: (id: string) => void;
+  children: ReactNode;
+}) {
+  const queries = useContext(QueriesContext);
+  const [activeId, setActiveId] = useState<string | null>(initial);
+  const from = useRef<HTMLElement | null>(null);
+  const local = useCallback((id: string, el?: HTMLElement) => {
+    from.current = el ?? null;
+    setActiveId((now) => (now === id ? null : id));
   }, []);
-  const toggle = useCallback((id: string, el: HTMLElement) => {
-    if (opener.current === el && openId === id) { close(); return; }
-    opener.current = el;
-    setOpenId(id);
-  }, [openId, close]);
+  const choose = useCallback((id: string, el?: HTMLElement) => { from.current = el ?? null; setActiveId(id); }, []);
+  const pick = useCallback((id: string) => onPick?.(id), [onPick]);
+  const toggle = onPick ? pick : local;
+  const select = onPick ? pick : choose;
+  useEffect(() => {
+    if (!activeId) return;
+    const onKey = (e: KeyboardEvent) => {
+      // A number card that is open closes first; the selection stays.
+      if (e.key === "Escape" && !document.querySelector(".pop")) setActiveId(null);
+    };
+    document.addEventListener("keydown", onKey);
+    // Bring the chart with the claim's rows into view: in the control's own section first.
+    const scope = from.current?.closest("section:not(.card)") ?? document;
+    const target = scope.querySelector('[data-focus="hit"]') ?? document.querySelector('[data-focus="hit"]');
+    target?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    return () => document.removeEventListener("keydown", onKey);
+  }, [activeId]);
   const value = useMemo(() => {
     const claims = spec.claims ?? {};
     const numbers = Object.fromEntries(citationOrder(spec).map((id, i) => [id, i + 1]));
     const stale = new Set(spec.sections.flatMap((s) => s.stale_claims ?? []));
-    return { claims, numbers, stale, openId, drawerId, toggle };
-  }, [spec, openId, drawerId, toggle]);
-  const claim = openId ? value.claims[openId] : undefined;
-  const home = claim && spec.sections.find((s) => sectionClaims(s, spec).includes(claim.id));
-  return (
-    <ClaimsContext.Provider value={value}>
-      {children}
-      {claim && <EvidenceDrawer id={drawerId} claim={claim} number={value.numbers[claim.id] ?? null} stale={value.stale.has(claim.id)} around={home ? aroundText(home) : undefined} onClose={close} />}
-    </ClaimsContext.Provider>
-  );
+    const shown = new Set(spec.sections.flatMap((s) => s.blocks.flatMap((b) =>
+      b.type === "series" ? supportingFacts(b, claims)
+        : "query_ref" in b ? (queries[b.query_ref]?.points ?? []).map((p) => p.fact_id) : [])));
+    return { claims, numbers, stale, shown, activeId, toggle, select };
+  }, [spec, queries, activeId, toggle, select]);
+  return <ClaimsContext.Provider value={value}>{children}</ClaimsContext.Provider>;
 }
 
 /** Claim ids in reading order, then any other claim of the report. */

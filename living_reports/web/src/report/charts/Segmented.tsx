@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { columnLabel, type QueryView } from "../../lib/api";
 import { pretty } from "./Bars";
+import { useFocus } from "../claims";
 import { ChartCard } from "./ChartCard";
 import { formatOf, formatValue, NO_DATA } from "./format";
 import { slotColor, SLOTS } from "./palette";
@@ -17,11 +18,12 @@ const pct = (share: number) => `${Math.round(share)}%`;
 
 type Props = {
   query: QueryView; title: string;
-  onSelect?: (label: string | null) => void; selected?: string | null; footer?: ReactNode;
+  onSelect?: (label: string | null) => void; selected?: string | null; source?: ReactNode; footer?: ReactNode;
 };
 
 /** One tall bar split into parts of a whole. Parts past the sixth fold into Other. */
-export function Segmented({ query, title, onSelect, selected, footer }: Props) {
+export function Segmented({ query, title, onSelect, selected, footer, source }: Props) {
+  const focus = useFocus(query.points.map((p) => p.fact_id));
   const [active, setActive] = useState<number | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
@@ -73,7 +75,7 @@ export function Segmented({ query, title, onSelect, selected, footer }: Props) {
   const lefts = parts.map((p) => { const at = start; start += p.share; return at; });
 
   return (
-    <ChartCard title={title} table={twin} footer={footer}>
+    <ChartCard title={title} table={twin} footer={footer} focus={focus} source={source}>
       {parts.length === 0 && <p className="empty">No data for this selection.</p>}
       {parts.length > 0 && (
         <ul className="legend">

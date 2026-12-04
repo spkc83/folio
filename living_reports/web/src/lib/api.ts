@@ -53,6 +53,8 @@ export type Block =
   | { type: "tile"; fact_id: string; label: string; delta?: "previous_period" | null; delta_label?: string | null; spark_ref?: string | null }
   | { type: "bars" | "line" | "table" | "small_multiples" | "segmented"; query_ref: string; title: string }
   | { type: "delta_bars"; query_ref: string; against_ref: string; title: string }
+  /** Values that cited claims read and no chart draws: the first claim's series (line) or rows (bars). */
+  | { type: "series"; claims: string[]; title: string; form?: "line" | "bars" }
   | { type: "action"; text: string; basis?: string[] };
 
 /** How a section's own words were checked. Code proves the claims; this check is weaker. */
@@ -89,7 +91,7 @@ export type Spec = {
 export type EvidenceRow = { label: string; fact: string; highlight: boolean };
 /** One period of a claim's series. `fact` is a fact id. */
 export type EvidencePoint = { label: string; fact: string; partial?: boolean };
-/** What the evidence drawer shows for one claim. */
+/** The data of one claim: what was counted, its comparison rows, its series, and its definition. */
 export type Evidence = {
   counted: string;
   by?: string | null;

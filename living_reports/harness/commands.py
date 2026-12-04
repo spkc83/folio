@@ -20,12 +20,14 @@ from living_reports.harness.builder import (
     _matches_rows,
     _no_rows_message,
     _problems,
+    drawn_facts,
     prepare_section,
     required_claims,
     rubric_problems,
     run_section,
     save_report,
     section_blocks,
+    series_blocks,
     ste_problems,
     token_hint,
     tokenize_claims,
@@ -46,6 +48,7 @@ from living_reports.spec.models import (
     Prose,
     Section,
     Segmented,
+    Series,
     SmallMultiples,
     Table,
     Tile,
@@ -172,6 +175,10 @@ def rerun_section(
     changed.spec = recheck(changed.spec, data.claims.claims, {ref}, facts)
     changed.spec = outdated_reviews(changed.spec, report.facts, facts)
     changed.facts = keep_stale_facts(changed.spec, facts, report.facts)
+    # The kept words still cite their claims: keep a chart for each value they read.
+    sections = [*changed.spec.sections]
+    sections[index] = _with_series(sections[index], changed, changed.spec.claims, changed.facts)
+    changed.spec = changed.spec.model_copy(update={"sections": sections})
     saved = save_report(changed, ctx)
     close_threads(ctx, saved, lambda t: t.fact_id is not None and t.fact_id not in facts)
     stale = changed_query and any(isinstance(b, Prose) for b in kept)
@@ -281,6 +288,18 @@ Current paragraphs:
 {repair}"""
 
 
+def _with_series(section: Section, report: StoredReport, claims: dict, facts: dict | None = None) -> Section:
+    """The section with a supporting chart for each set of values its words now cite and its
+    chart does not draw (``series_blocks``). New words can cite a value the old words did not."""
+    ref = ref_for(section.id)
+    texts = [b.text for b in section.blocks if isinstance(b, Prose | Action)]
+    texts += [f"{{claim:{c}}}" for b in section.blocks if isinstance(b, Action) for c in b.basis]
+    lines = series_blocks(texts, claims, drawn_facts(report.queries.get(ref), ref), facts or report.facts)
+    kept = [b for b in section.blocks if not isinstance(b, Series)]
+    at = next((i for i, b in enumerate(kept) if isinstance(b, Action)), len(kept))
+    return section.model_copy(update={"blocks": [*kept[:at], *lines, *kept[at:]]})
+
+
 def _with_prose(section: Section, command: Rewrite, paragraphs: list[str]) -> Section:
     new = [Prose(text=p) for p in paragraphs]
     blocks = [*section.blocks]
@@ -336,7 +355,8 @@ def rewrite_section(
             if p.strip()
         ]
         problems = _rewrite_problems(command, paragraphs, old) + ste_problems(paragraphs)
-        candidate = _with_section(report, index, _with_prose(section, command, paragraphs), facts=facts)
+        rewritten = _with_series(_with_prose(section, command, paragraphs), report, claims, facts)
+        candidate = _with_section(report, index, rewritten, facts=facts)
         spec = candidate.spec.model_copy(update={"claims": claims})
         candidate.spec = recheck(spec, data.claims.claims, {ref}, facts)
         candidate.facts = keep_stale_facts(candidate.spec, facts, report.facts)
@@ -460,7 +480,7 @@ def edit_prose(
     kept = [b for b in blocks if not isinstance(b, Prose)]
     new = [*kept[:at], *(Prose(text=t) for t in texts), *kept[at:]]
     changed = _with_section(
-        report, index, section.model_copy(update={"blocks": new}),
+        report, index, _with_series(section.model_copy(update={"blocks": new}), report, report.spec.claims),
         contributors=_joined(report, user),
     )
     return save_report(changed, ctx)

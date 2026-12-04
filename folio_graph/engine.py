@@ -149,10 +149,12 @@ class Graph:
         if self.backend.open_version("nodes", old_id) is None:
             raise GraphError(f"{old_id} is not a live node")
         start = valid_from or self.clock()
-        node = self.confirm(self.propose(change, by, reason).id, by, valid_from=start)
-        link = EdgeChange(kind="supersedes", from_id=change.id, to_id=old_id)
-        self.confirm(self.propose(link, by, reason).id, by, valid_from=start)
-        self.retire(old_id, by, valid_to=start)
+        # One transaction: a refused successor leaves the old node as it was.
+        with self.backend.transaction():
+            node = self.confirm(self.propose(change, by, reason).id, by, valid_from=start)
+            link = EdgeChange(kind="supersedes", from_id=change.id, to_id=old_id)
+            self.confirm(self.propose(link, by, reason).id, by, valid_from=start)
+            self.retire(old_id, by, valid_to=start)
         return node
 
     # Reads ---------------------------------------------------------------------------

@@ -1,8 +1,11 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import type { Section, Spec } from "../../lib/api";
 import { Chart, isChart } from "../Chart";
-import { ClaimsProvider } from "../claims";
+import { ClaimsProvider, sectionClaims, useClaims } from "../claims";
+import { FactsContext } from "../context";
+import { legendText } from "../review";
 import { Cite, RichText } from "../RichText";
+import { SeriesChart } from "../Source";
 
 /** Places where the hosted draft adds its asking and editing controls. The export passes none. */
 export type SectionSlots = {
@@ -48,6 +51,29 @@ function SectionNotes({ section, onRewrite }: { section: Section; onRewrite?: (s
   );
 }
 
+/** A basis that is a calculation reads as an equation; another basis reads as a note. */
+const derivation = (basis: string) => (/[/+×]| - | divided by /.test(basis) ? ` = ${basis}` : ` (${basis})`);
+
+/**
+ * The values of the selected finding that no chart draws, with how code got them: a change,
+ * a share, a target, a section total. Example: "Change in discount rate for Flagship, Q1 2025
+ * to Q3 2025: +44.7% = (Q3 2025 - Q1 2025) / Q1 2025".
+ */
+function Working({ section, spec }: { section: Section; spec: Spec }) {
+  const { claims, numbers, activeId, shown } = useClaims();
+  const facts = useContext(FactsContext);
+  if (!activeId || !sectionClaims(section, spec).includes(activeId)) return null;
+  const values = (claims[activeId]?.facts ?? []).filter((id) => !shown.has(id)).map((id) => facts[id]).filter(Boolean);
+  if (values.length === 0) return null;
+  return (
+    <div className="working" role="status">
+      {values.map((f) => (
+        <p key={f.id}><span className="working-n">[{numbers[activeId]}]</span> {f.label}: <strong>{f.formatted}</strong>{f.basis ? derivation(f.basis) : ""}</p>
+      ))}
+    </div>
+  );
+}
+
 /** An action that cites the claims it follows from. An action with no basis is not shown, as before. */
 function Recommendations({ section }: { section: Section }) {
   return (
@@ -68,11 +94,13 @@ type Props = {
   slots?: SectionSlots;
   /** Writes a section's words again. Offered when the new data no longer supports a claim. */
   onRewrite?: (sectionId: string) => void;
+  /** A finding to select when the view opens ("Show in the report" in the Evidence view). */
+  initialClaim?: string | null;
 };
 
-export function Narrative({ spec, panelFor, slots = {}, onRewrite }: Props) {
+export function Narrative({ spec, panelFor, slots = {}, onRewrite, initialClaim = null }: Props) {
   return (
-    <ClaimsProvider spec={spec}>
+    <ClaimsProvider spec={spec} initial={initialClaim}>
     <div className="narrow">
       <div className="kicker">{spec.kicker}</div>
       <h1 className="title"><RichText text={spec.title} /></h1>
@@ -82,14 +110,21 @@ export function Narrative({ spec, panelFor, slots = {}, onRewrite }: Props) {
           {slots.head ? slots.head(section, n) : n > 0 && <h2 className="heading">{section.heading}</h2>}
           {n > 0 && slots.chips?.(section)}
           <SectionNotes section={section} onRewrite={onRewrite} />
+          {sectionClaims(section, spec).length > 0 && <p className="legend-line">{legendText(section)}</p>}
           {slots.prose?.(section) ?? section.blocks.filter((b) => b.type === "prose").map((b, i) => (
             <p className="prose" key={i}><RichText text={b.type === "prose" ? b.text : ""} /></p>
           ))}
+          <Working section={section} spec={spec} />
           {panelFor(section.id)}
           {section.blocks.map((b, i) => (isChart(b) ? (
             <div className="block" key={`${b.type}:${b.query_ref}`}>
               <Chart block={b} />
               {slots.block?.(section, i, b.title)}
+            </div>
+          ) : b.type === "series" ? (
+            // A supporting chart follows the words: it has no move or remove commands.
+            <div className="block" key={`series:${b.claims.join(",")}`}>
+              <SeriesChart block={b} />
             </div>
           ) : null))}
           <Recommendations section={section} />

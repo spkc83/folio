@@ -18,6 +18,8 @@ import { Narrative } from "./views/Narrative";
  */
 export function ExportPage({ data }: { data: Payload & { hosted_url: string } }) {
   const [view, setView] = useState<View>(data.view);
+  // A finding that "Show in the report" selects in the Narrative.
+  const [shown, setShown] = useState<string | null>(null);
   const cube = data.cube ?? null;
   const defs = useMemo(() => data.query_defs ?? {}, [data.query_defs]);
   const drill = useMemo(() => (cube ? cubeDrill(cube, defs) : null), [cube, defs]);
@@ -28,7 +30,7 @@ export function ExportPage({ data }: { data: Payload & { hosted_url: string } })
         <header className="topbar">
           <div className="tabs" role="tablist">
             {VIEWS.map((v) => (
-              <button key={v.id} role="tab" aria-selected={v.id === view} onClick={() => setView(v.id)}>{v.label}</button>
+              <button key={v.id} role="tab" aria-selected={v.id === view} onClick={() => { setShown(null); setView(v.id); }}>{v.label}</button>
             ))}
           </div>
           <span className="meta">Edition {data.edition} · Published <Badge tier={data.tier} state={data.state} /></span>
@@ -36,10 +38,10 @@ export function ExportPage({ data }: { data: Payload & { hosted_url: string } })
         <main className="page">
           <FilterRow />
           <Exploring />
-          {view === "narrative" && <Narrative spec={data.spec} panelFor={() => null} />}
+          {view === "narrative" && <Narrative spec={data.spec} initialClaim={shown} panelFor={() => null} />}
           {view === "dashboard" && <Dashboard spec={data.spec} panel={null} />}
-          {view === "brief" && <Brief spec={data.spec} onEvidence={() => setView("evidence")} />}
-          {view === "evidence" && <Evidence spec={data.spec} />}
+          {view === "brief" && <Brief spec={data.spec} onShow={(claim) => { setShown(claim); setView("narrative"); }} onEvidence={() => setView("evidence")} />}
+          {view === "evidence" && <Evidence spec={data.spec} onShow={(claim) => { setShown(claim); setView("narrative"); }} />}
           {data.spec.assumptions.length > 0 && (
             <div className="assumptions">
               <span className="meta">Assumptions</span>

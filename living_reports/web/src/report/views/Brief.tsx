@@ -1,6 +1,6 @@
 import type { Block, Section, Spec } from "../../lib/api";
 import { claimsInOrder, ClaimsProvider, hasClaims, useClaims, useVerdict, VerdictLine } from "../claims";
-import { CompareTable } from "../EvidenceDrawer";
+import { CompareTable } from "../compare";
 import { RichText } from "../RichText";
 import { Tile } from "../Tile";
 
@@ -59,7 +59,7 @@ function ClaimsBrief({ spec }: { spec: Spec }) {
   );
 }
 
-export function Brief({ spec, onEvidence }: { spec: Spec; onEvidence: () => void }) {
+export function Brief({ spec, onEvidence, onShow }: { spec: Spec; onEvidence: () => void; onShow?: (claimId: string) => void }) {
   const blocks = spec.sections.flatMap((s) => s.blocks);
   const tiles = (
     <div className="tiles">
@@ -70,7 +70,7 @@ export function Brief({ spec, onEvidence }: { spec: Spec; onEvidence: () => void
   if (hasClaims(spec)) {
     return (
       <div className="narrow">
-        <ClaimsProvider spec={spec}>
+        <ClaimsProvider spec={spec} onPick={onShow}>
           <ClaimsBrief spec={spec} />
           {tiles}
           {evidence}

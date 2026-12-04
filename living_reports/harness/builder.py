@@ -67,6 +67,7 @@ from living_reports.spec.models import (
     ReportSpec,
     Review,
     Section,
+    Series,
     SmallMultiples,
     Table,
     Tile,
@@ -422,22 +423,77 @@ def section_blocks(query: Query, ref: str, results: dict[str, Result], facts: li
 SERIES_KINDS = ("change", "trend", "peak")
 
 
-def series_line(query: Query, ref: str, results: dict[str, Result], paragraphs: list[str],
-                claims: dict[str, Claim]) -> list[Line]:
-    """A line of the monthly series under the main visual, when the text cites how the
-    section's total moved and the main visual has no time axis.
+_GRAIN_OF_FACT = re.compile(r"\.derived\.[^.]+\.(month|quarter|half|year|week|day)\.")
+_GRAIN_WORD = {"half": "half-year"}
 
-    Example: "Discount rate by region" shows bars by region. Its text says "Discount rate rose
-    sharply from 11.81% in Q1 2025 to 15.91% in Q3 2025". Without the line, that change shows
-    only in the evidence drawer."""
-    if query.is_time_series or f"{ref}_months" not in results:
-        return []
-    seg = segment_of(query)
-    cited = [claims[c] for p in paragraphs for _, c in ANY_CLAIM.findall(p) if c in claims]
-    if not any(c.kind in SERIES_KINDS and c.query_ref == ref and c.segment == seg for c in cited):
-        return []
-    label = results[ref].metric_meta[query.metrics[0]]["label"]
-    return [Line(query_ref=f"{ref}_months", title=f"{label} by month")]
+
+def drawn_facts(result: Result | None, ref: str) -> set[str]:
+    """The fact ids that the section's main chart draws: one per row, for the first metric
+    (a chart draws the first metric of its query)."""
+    if result is None or not result.metric_meta:
+        return set()
+    first = next(iter(result.metric_meta))
+    return {f.id for f in to_facts(result, ref) if f.metric == first}
+
+
+def _needs(claim: Claim, shown: set[str]) -> tuple[str, list[str]] | None:
+    """The form and the points of the chart that a claim needs, or None when a chart of the
+    section draws its values already."""
+    if claim.kind in SERIES_KINDS and claim.evidence.series:
+        points = [p.fact for p in claim.evidence.series]
+        return None if set(points) <= shown else ("line", points)
+    if claim.kind == "target":
+        return None  # a value against its target: the working line shows both
+    rows = [r.fact for r in claim.evidence.rows]
+    cited = [r.fact for r in claim.evidence.rows if r.highlight]
+    if len(rows) > 1 and cited and not set(cited) <= shown:
+        return "bars", rows
+    return None
+
+
+def series_blocks(texts: list[str], claims: dict[str, Claim], shown: set[str],
+                  facts: dict[str, Fact]) -> list[Series]:
+    """A small chart for each set of values that the cited claims read and that the section's
+    chart does not draw (``shown``). A claim whose points all sit on another claim's line
+    shares that line; claims with rows of the same breakdown share one bar chart, which draws
+    the rows of all of them.
+
+    Examples (retail demo): "Discount rate by region" for Flagship cites a change from 9.11% in
+    Q1 2025 to 13.18% in Q3 2025: a line "Discount rate for Flagship by quarter". "Discount rate
+    by region and store format" cites "Outlet had the highest discount rate of the 3 store
+    formats": bars "Discount rate by store format"."""
+    cited: list[tuple[Claim, str, list[str]]] = []
+    for _, cid in (m for t in texts for m in ANY_CLAIM.findall(t)):
+        claim = claims.get(cid)
+        need = _needs(claim, shown) if claim else None
+        if need and all(c is not claim for c, _, _ in cited):
+            cited.append((claim, *need))
+    order = [c.id for c, _, _ in cited]
+    groups: list[list[tuple[Claim, str, list[str]]]] = []
+    for item in sorted(cited, key=lambda x: -len(x[2])):
+        home = next((g for g in groups if g[0][1] == item[1] == "line" and set(item[2]) <= set(g[0][2])
+                     or g[0][1] == item[1] == "bars" and g[0][0].evidence.by == item[0].evidence.by), None)
+        if home is None:
+            groups.append([item])
+        else:
+            home.append(item)
+    out = []
+    for group in sorted(groups, key=lambda g: min(order.index(c.id) for c, _, _ in g)):
+        first, form, points = group[0]
+        others = sorted((c for c, _, _ in group[1:]), key=lambda c: order.index(c.id))
+        out.append(Series(claims=[first.id, *(c.id for c in others)], form=form,
+                          title=_supporting_title(first, form, points, facts)))
+    return out
+
+
+def _supporting_title(claim: Claim, form: str, points: list[str], facts: dict[str, Fact]) -> str:
+    if form == "line":
+        found = _GRAIN_OF_FACT.search(points[0])
+        grain = found.group(1) if found else "month"
+        return f"{claim.params.get('subject') or 'Values'} by {_GRAIN_WORD.get(grain, grain)}"
+    first = facts.get(points[0])
+    metric = first.label.split(" · ")[0] if first else "Values"
+    return f"{metric} by {(claim.evidence.by or 'member').lower()}"
 
 
 def _kicker(query: Query, results: dict[str, Result], ref: str) -> str:
@@ -947,7 +1003,8 @@ def _answer(
 
     def build(words: _Narration, narration: Literal["model", "code"]):
         body = [*(Prose(text=p) for p in words.paragraphs), *blocks,
-                *series_line(query, ref, results, words.paragraphs, data.by_id)]
+                *series_blocks([*words.paragraphs, *(f'{{claim:{b}}}' for b in words.action_basis)], data.by_id,
+                              drawn_facts(results.get(ref), ref), all_facts)]
         if words.action:
             body.append(Action(text=words.action, basis=words.action_basis))
         section = Section(id=sid, heading=words.heading, intent=question, blocks=body,

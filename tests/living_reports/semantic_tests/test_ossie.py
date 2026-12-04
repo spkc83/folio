@@ -326,3 +326,14 @@ def test_two_datasets_over_one_table_keep_the_first():
     assert ("orders_again", "main.orders is already the table of orders") in [
         (d.name, d.reason) for d in dropped]
     assert [c.id for c in changes if c.kind == "Dataset"] == ["orders"]
+
+
+def test_a_text_time_dimension_is_dropped_and_not_the_time_field():
+    fields = [{"name": "order_id", "expression": {"sql": "order_id"}, "datatype": "String"},
+              {"name": "order_day", "expression": {"sql": "order_day"}, "datatype": "String",
+               "dimension": {"is_time": True}}]
+    changes, dropped = _changes(_document(fields=fields))
+    assert [(d.name, d.reason) for d in dropped] == [
+        ("orders.order_day", "a time dimension must be a date, and this is a string field")]
+    dataset = next(c.payload for c in changes if c.kind == "Dataset")
+    assert dataset["time_field"] is None

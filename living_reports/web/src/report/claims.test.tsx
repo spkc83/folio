@@ -4,6 +4,9 @@ import { citationOrder, ClaimsProvider } from "./claims";
 import { CLAIMS_SPEC, claimsPayload } from "./claimsFixture";
 import { renderWith } from "./claimsHarness";
 import { RichText } from "./RichText";
+import { Evidence } from "./views/Evidence";
+import { Narrative } from "./views/Narrative";
+import { vi } from "vitest";
 
 const paragraph = (text: string) => renderWith((d) => (
   <ClaimsProvider spec={d.spec}><p className="prose"><RichText text={text} /></p><button type="button">Elsewhere</button></ClaimsProvider>
@@ -13,23 +16,23 @@ test("citation numbers follow reading order: sections, then their paragraphs and
   expect(citationOrder(CLAIMS_SPEC)).toEqual(["q1.rank.West", "q1.extreme.South", "q2.change.West", "q2.trend.West.half"]);
 });
 
-test("a claim token renders the claim's text with fact values and a citation number", () => {
+test("a claim token renders the claim's text with fact values and a citation chip", () => {
   const { container } = paragraph("{claim:q1.rank.West}.");
   expect(container.querySelector("p")!.textContent).toBe(
-    "West had the lowest fraud loss of the 4 regions ($9.29M, 19.03% of the total)1.",
+    "West had the lowest fraud loss of the 4 regions ($9.29M, 19.03% of the total)1✓.",
   );
-  expect(screen.getByRole("button", { name: "Evidence 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Finding 1, checked against the data/ })).toBeTruthy();
 });
 
 test("the second claim in reading order gets number 2 wherever it shows", () => {
   paragraph("{claim:q1.extreme.South}");
-  expect(screen.getByRole("button", { name: "Evidence 2" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Finding 2,/ })).toBeTruthy();
 });
 
 test("a word token renders the claim's word that code wrote, with the claim's citation", () => {
   const { container } = paragraph("South had the {word:q1.extreme.South} fraud loss at {fact:q1.fraud_loss.South}.");
-  expect(container.querySelector("p")!.textContent).toBe("South had the highest2 fraud loss at $15.84M.");
-  expect(screen.getByRole("button", { name: "Evidence 2" })).toBeTruthy();
+  expect(container.querySelector("p")!.textContent).toBe("South had the highest2✓ fraud loss at $15.84M.");
+  expect(screen.getByRole("button", { name: /^Finding 2,/ })).toBeTruthy();
 });
 
 test("a word token counts in the citation order", () => {
@@ -45,142 +48,174 @@ test("an unknown claim shows No data, never invented words", () => {
 test("fact tokens and plain text keep working next to claims", () => {
   const { container } = paragraph("Total {fact:q1_total.fraud_loss}; {claim:q2.change.West}");
   expect(container.querySelector("p")!.textContent).toBe(
-    "Total $48.83M; fraud loss for West rose from $2.11M in 2024 H1 to $2.63M in 2025 Jul–Nov3",
+    "Total $48.83M; fraud loss for West rose from $2.11M in 2024 H1 to $2.63M in 2025 Jul–Nov3✓",
   );
 });
 
-test("a citation opens a labelled evidence drawer with the sentence and the verdict", async () => {
+// Selected citation: the section's charts show the claim (owner, 2026-12-03: fade and ring)
+
+const narrative = (data = claimsPayload()) => renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
+
+/** The payload with section 2 drawn as bars plus the series that its claims read. */
+function withSeries() {
+  const data = claimsPayload();
+  data.facts["q2.derived.change.West"] = {
+    ...data.facts["q2.derived.half.West.2024-H1"], id: "q2.derived.change.West", label: "Change in fraud loss for West, 2024 H1 to 2025 Jul–Nov",
+    value: 0.2464, formatted: "+24.6%", binding: null, basis: "(2025 Jul–Nov - 2024 H1) / 2024 H1",
+  };
+  data.spec.claims!["q2.change.West"].facts.push("q2.derived.change.West");
+  data.spec.sections[1].blocks = [
+    { type: "prose", text: "{claim:q2.change.West}." },
+    { type: "prose", text: "{claim:q2.trend.West.half}." },
+    { type: "series", claims: ["q2.change.West", "q2.trend.West.half"], title: "Fraud loss for West by half-year" },
+  ];
+  return data;
+}
+
+test("a citation selects its rows: the cited bar gets a ring, the others fade", async () => {
   const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog", { name: "Evidence 1" });
-  expect(drawer.textContent).toContain("West had the lowest fraud loss of the 4 regions ($9.29M, 19.03% of the total)");
-  expect(within(drawer).getByText("✓ Checked against the data")).toBeTruthy();
-  expect(within(drawer).getByText("What was counted")).toBeTruthy();
-  expect(within(drawer).getByText("Fraud loss · by Region · Jan 2024 – Nov 2025 · 1,130,716 orders")).toBeTruthy();
-  expect(within(drawer).getByText("How it is defined")).toBeTruthy();
-  expect(within(drawer).getByText("Fraud loss: the order amount of orders confirmed as fraud.")).toBeTruthy();
+  const { container } = narrative();
+  const chip = screen.getByRole("button", { name: /^Finding 1,/ });
+  await user.click(chip);
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
+  const card = container.querySelector('[data-focus="hit"]')!;
+  expect(card.querySelector(".card-title")!.textContent).toBe("Fraud loss by region");
+  const rows = [...card.querySelectorAll(".bar-row")];
+  expect(rows.map((r) => r.getAttribute("data-hit"))).toEqual(["false", "false", "false", "true"]);
 });
 
-test("the comparison table shows value and share, with the claimed row highlighted", async () => {
+test("a citation whose rows are in another chart fades this chart as a whole", async () => {
   const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const table = within(screen.getByRole("dialog")).getByRole("table", { name: "How it compares" });
-  const header = within(table).getAllByRole("columnheader").map((h) => h.textContent);
-  expect(header).toEqual(["Region", "Fraud loss", "Share"]);
-  const rows = within(table).getAllByRole("row").slice(1);
-  expect(rows.map((r) => r.textContent)).toEqual(["South$15.84M32.44%", "East$13.30M27.24%", "North$10.40M21.30%", "West$9.29M19.03%"]);
-  expect(rows[3].getAttribute("aria-current")).toBe("true");
-  expect(rows[0].getAttribute("aria-current")).toBeNull();
+  const { container } = narrative(withSeries());
+  await user.click(screen.getByRole("button", { name: /^Finding 3,/ }));
+  const titles = (focus: string) => [...container.querySelectorAll(`[data-focus="${focus}"] .card-title`)].map((t) => t.textContent);
+  expect(titles("hit")).toEqual(["Fraud loss for West by half-year"]);
+  expect(titles("miss")).toEqual(["Fraud loss by region"]);
 });
 
-test("a change claim shows the series with the periods it names marked", async () => {
+test("the series line marks the periods a change names, with their values", async () => {
   const user = userEvent.setup();
-  paragraph("{claim:q2.change.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 3" }));
-  const drawer = screen.getByRole("dialog");
-  expect(within(drawer).getByText("How it changed")).toBeTruthy();
-  const items = within(within(drawer).getByRole("list", { name: "Values over time" })).getAllByRole("listitem");
-  expect(items.map((i) => i.textContent)).toEqual(["2024 H1$2.11M", "2024 H2$2.34M", "2025 H1$2.22M", "2025 Jul–Nov$2.63M"]);
-  expect(items.map((i) => i.getAttribute("data-marked"))).toEqual(["true", "false", "false", "true"]);
-  expect(drawer.querySelectorAll("svg circle.marked").length).toBe(2);
-  expect(within(drawer).queryByText("How it compares")).toBeNull();
+  const { container } = narrative(withSeries());
+  expect(container.querySelectorAll(".mark")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: /^Finding 3,/ }));
+  const hits = [...container.querySelectorAll('.mark[data-hit="true"]')];
+  expect(hits.map((m) => m.querySelector(".hit-label")!.textContent)).toEqual(["$2.11M", "$2.63M"]);
+  expect(container.querySelectorAll('.mark[data-hit="false"]')).toHaveLength(2);
+  expect(container.querySelectorAll(".mark .ring")).toHaveLength(2);
 });
 
-test("a rank claim has no series section", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  expect(within(screen.getByRole("dialog")).queryByText("How it changed")).toBeNull();
+test("claims that read the same series share one line", () => {
+  const { container } = narrative(withSeries());
+  expect([...container.querySelectorAll(".card-title")].filter((t) => t.textContent === "Fraud loss for West by half-year")).toHaveLength(1);
 });
 
-test("Escape closes the drawer and focus returns to the citation", async () => {
+test("a selected change shows how code computed the value that no chart draws", async () => {
   const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  const cite = screen.getByRole("button", { name: "Evidence 1" });
-  await user.click(cite);
-  expect(cite.getAttribute("aria-expanded")).toBe("true");
+  narrative(withSeries());
+  expect(screen.queryByRole("status")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Finding 3,/ }));
+  expect(screen.getByRole("status").textContent).toBe(
+    "[3] Change in fraud loss for West, 2024 H1 to 2025 Jul–Nov: +24.6% = (2025 Jul–Nov - 2024 H1) / 2024 H1");
+});
+
+test("the same citation again, or Escape, clears the selection", async () => {
+  const user = userEvent.setup();
+  const { container } = narrative();
+  const chip = screen.getByRole("button", { name: /^Finding 1,/ });
+  await user.click(chip);
+  await user.click(chip);
+  expect(chip.getAttribute("aria-pressed")).toBe("false");
+  expect(container.querySelector("[data-focus]")).toBeNull();
+  await user.click(chip);
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(cite);
+  expect(container.querySelector("[data-focus]")).toBeNull();
 });
 
-test("the close button and a click outside close the drawer", async () => {
+test("a number inside a claim opens its number card, which can show the finding", async () => {
   const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  const cite = screen.getByRole("button", { name: "Evidence 1" });
-  await user.click(cite);
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(cite);
-  await user.click(cite);
-  await user.click(screen.getByRole("button", { name: "Elsewhere" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  const { container } = narrative();
+  await user.click(screen.getAllByRole("button", { name: "$9.29M" })[0]);
+  const card = screen.getByRole("dialog", { name: "Where this number comes from" });
+  await user.click(within(card).getByRole("button", { name: "Show finding 1 in the charts" }));
+  expect(screen.getByRole("button", { name: /^Finding 1,/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[data-focus="hit"]')).toBeTruthy();
 });
 
-test("a second click on the same citation closes the drawer", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  const cite = screen.getByRole("button", { name: "Evidence 1" });
-  await user.click(cite);
-  await user.click(cite);
-  expect(screen.queryByRole("dialog")).toBeNull();
+test("each chart has a source line: refresh date, what was counted, definition, trace", () => {
+  const { container } = narrative();
+  const line = container.querySelector(".source")!;
+  expect(line.textContent).toBe(
+    "Refreshed 30 Nov 2025Fraud loss · by Region · Jan 2024 – Nov 2025 · 1,130,716 ordersDefinition: Fraud loss, version 1✓ Traced");
+  expect(line.textContent).not.toMatch(/duckdb|502a7904|dealers\./);
 });
 
-test("a fact chip inside a claim opens the same drawer", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  await user.click(screen.getByRole("button", { name: "$9.29M" }));
-  expect(screen.getByRole("dialog", { name: "Evidence 1" })).toBeTruthy();
-  await user.keyboard("{Escape}");
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "$9.29M" }));
-});
-
-test("focus moves into the drawer when it opens", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
-});
-
-test("Show this as a table re-aggregates the section's data for the claimed segment", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q2.change.West}");
-  await user.click(screen.getByRole("button", { name: "Evidence 3" }));
-  const drawer = screen.getByRole("dialog");
-  await user.click(within(drawer).getByRole("button", { name: "Show this as a table" }));
-  const table = within(within(drawer).getByText("The data for West").closest("section")!).getByRole("table");
-  const rows = within(table).getAllByRole("row").slice(1).map((r) => r.textContent);
-  expect(rows).toEqual(["2024-01-01$2.1M", "2024-07-01$2.3M", "2025-01-01$2.2M", "2025-07-01$2.6M"]);
-});
-
-test("with no cube, the drawer offers no table link", async () => {
-  const user = userEvent.setup();
-  const data = { ...claimsPayload(), cube: null };
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Show this as a table" })).toBeNull();
-});
-
-test("the drawer shows no ids, hashes, or member names", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q2.trend.West.half}");
-  await user.click(screen.getByRole("button", { name: "Evidence 4" }));
-  const text = screen.getByRole("dialog").textContent ?? "";
-  expect(text).not.toMatch(/q2\.|dealers\.region|502a7904|9b1e0f33|derived/);
-});
-
-test("a stale claim is marked in the text and in the drawer", async () => {
+test("a claim that no chart draws fades nothing and shows its value", async () => {
   const user = userEvent.setup();
   const data = claimsPayload();
-  data.spec.sections[0] = { ...data.spec.sections[0], stale_claims: ["q1.rank.West"] };
-  renderWith((d) => <ClaimsProvider spec={d.spec}><p><RichText text="{claim:q1.rank.West}" /></p></ClaimsProvider>, data);
-  expect(screen.getByText("No longer true with the new data")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog");
-  expect(within(drawer).queryByText("✓ Checked against the data")).toBeNull();
-  expect(within(drawer).getByText("No longer true with the new data")).toBeTruthy();
+  data.spec.claims!["q1.value.total"] = {
+    id: "q1.value.total", kind: "value", text: "Fraud loss was {fact:q1_total.fraud_loss}", facts: ["q1_total.fraud_loss"],
+    query_ref: "q1", segment: {}, period: null, evidence: { counted: "", rows: [], series: null },
+  };
+  data.spec.sections[0].blocks[0] = { type: "prose", text: "{claim:q1.value.total}." };
+  const { container } = narrative(data);
+  await user.click(screen.getByRole("button", { name: /^Finding 1,/ }));
+  expect(container.querySelector("[data-focus]")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("[1] Fraud loss: $48.83M");
+});
+
+test("a comparison that the section's chart does not draw gets small bars of its rows", async () => {
+  const user = userEvent.setup();
+  const data = claimsPayload();
+  // The section draws only the West line, so the region rows of the rank are not on any chart.
+  data.spec.sections[0].blocks = [
+    { type: "prose", text: "{claim:q1.rank.West}." },
+    { type: "series", claims: ["q1.rank.West"], title: "Fraud loss by region", form: "bars" },
+  ];
+  const { container } = narrative(data);
+  await user.click(screen.getByRole("button", { name: /^Finding 1,/ }));
+  const card = container.querySelector('[data-focus="hit"]')!;
+  expect(card.querySelector(".card-title")!.textContent).toBe("Fraud loss by region");
+  expect([...card.querySelectorAll(".bar-row")].map((r) => r.getAttribute("data-hit"))).toEqual(["false", "false", "false", "true"]);
+});
+
+test("a supporting chart has no block commands; the main chart keeps them", () => {
+  const { container } = renderWith((d) => (
+    <Narrative spec={d.spec} panelFor={() => null} slots={{ block: (_s, _i, title) => <span className="cmd">{title}</span> }} />
+  ), withSeries());
+  expect([...container.querySelectorAll(".cmd")].map((c) => c.textContent)).toEqual(["Fraud loss by region"]);
+});
+
+test("Escape closes an open number card first; the finding stays selected", async () => {
+  const user = userEvent.setup();
+  narrative();
+  const chip = screen.getByRole("button", { name: /^Finding 1,/ });
+  await user.click(chip);
+  await user.click(screen.getAllByRole("button", { name: "$9.29M" })[0]);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
+  // "Show finding 1" on the selected finding keeps it selected.
+  await user.click(screen.getAllByRole("button", { name: "$9.29M" })[0]);
+  await user.click(screen.getByRole("button", { name: "Show finding 1 in the charts" }));
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("in the Evidence view, a citation shows its finding in the report", async () => {
+  const user = userEvent.setup();
+  const onShow = vi.fn();
+  renderWith((d) => <Evidence spec={d.spec} onShow={onShow} />);
+  await user.click(screen.getAllByRole("button", { name: /^Finding 2,/ })[0]);
+  expect(onShow).toHaveBeenCalledWith("q1.extreme.South");
+});
+
+test("a stale claim is marked in the text and on its chip", () => {
+  const data = claimsPayload();
+  data.spec.sections[0].stale_claims = ["q1.rank.West"];
+  const { container } = renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
+  expect(container.querySelector(".claim")!.getAttribute("data-stale")).toBe("true");
+  const chip = screen.getByRole("button", { name: /^Finding 1, not supported by the new data/ });
+  expect(chip.getAttribute("data-verdict")).toBe("stale");
+  expect(chip.textContent).toBe("1!");
 });
 
 test("without a claims provider, a fact-only text renders as before", () => {
@@ -188,78 +223,20 @@ test("without a claims provider, a fact-only text renders as before", () => {
   expect(container.textContent).toBe("Loss $48.83M.");
 });
 
-// Review fixes
-
-test("the drawer says Not checked when a cited value is missing", async () => {
-  const user = userEvent.setup();
+test("a chip says Not checked when a cited value is missing or has no data", () => {
   const data = claimsPayload();
   delete data.facts["q1.fraud_loss.share.West"];
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog");
-  expect(within(drawer).queryByText("✓ Checked against the data")).toBeNull();
-  expect(within(drawer).getByText("Not checked: a value is missing")).toBeTruthy();
+  data.facts["q1.fraud_loss.South"].state = "empty";
+  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West} {claim:q1.extreme.South}" /></ClaimsProvider>, data);
+  expect(screen.getByRole("button", { name: /^Finding 1, not checked/ }).getAttribute("data-verdict")).toBe("unchecked");
+  expect(screen.getByRole("button", { name: /^Finding 2, not checked/ })).toBeTruthy();
 });
 
-test("the drawer says Not checked when a cited value has no data", async () => {
-  const user = userEvent.setup();
-  const data = claimsPayload();
-  data.facts["q1.fraud_loss.West"] = { ...data.facts["q1.fraud_loss.West"], state: "empty", formatted: "No data", value: null };
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  expect(within(screen.getByRole("dialog")).getByText("Not checked: a value is missing")).toBeTruthy();
-});
-
-test("the comparison header reads as a label even when the payload sends a member id", async () => {
-  const user = userEvent.setup();
-  const data = claimsPayload();
-  data.spec.claims!["q1.rank.West"].evidence.by = "dealers.region";
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const table = within(screen.getByRole("dialog")).getByRole("table", { name: "How it compares" });
-  expect(within(table).getAllByRole("columnheader")[0].textContent).toBe("Region");
-});
-
-test("an open citation controls the drawer", async () => {
-  const user = userEvent.setup();
-  paragraph("{claim:q1.rank.West}");
-  const cite = screen.getByRole("button", { name: "Evidence 1" });
-  await user.click(cite);
-  expect(cite.getAttribute("aria-controls")).toBe(screen.getByRole("dialog").id);
-});
-
-test("a claim with no rows or facts in the payload still opens", async () => {
-  const user = userEvent.setup();
-  const data = claimsPayload();
-  const claim = data.spec.claims!["q1.rank.West"] as unknown as Record<string, unknown>;
-  delete claim.facts;
-  delete (claim.evidence as Record<string, unknown>).rows;
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog");
-  expect(within(drawer).getByText("What was counted")).toBeTruthy();
-  expect(within(drawer).queryByText("How it compares")).toBeNull();
-});
-
-test("a claim that cites no values is not checked", async () => {
-  const user = userEvent.setup();
+test("a claim that cites no values is not checked", () => {
   const data = claimsPayload();
   data.spec.claims!["q1.rank.West"].facts = [];
   renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q1.rank.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog");
-  expect(within(drawer).queryByText("✓ Checked against the data")).toBeNull();
-  expect(within(drawer).getByText("Not checked: a value is missing")).toBeTruthy();
-});
-
-test("the segment table title shows segment values in plain words", async () => {
-  const user = userEvent.setup();
-  const data = claimsPayload();
-  data.spec.claims!["q2.change.West"].segment = { "dealers.region": "north_east" };
-  renderWith((d) => <ClaimsProvider spec={d.spec}><RichText text="{claim:q2.change.West}" /></ClaimsProvider>, data);
-  await user.click(screen.getByRole("button", { name: "Evidence 3" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Show this as a table" }));
-  expect(within(screen.getByRole("dialog")).getByText("The data for North east")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Finding 1, not checked/ })).toBeTruthy();
 });
 
 test("a claim after a lead-in starts in lower case; a member name keeps its capital", () => {

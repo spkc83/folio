@@ -38,6 +38,9 @@ DERIVED_EDGES = (
 
 PROJECTIONS = ("semantic_model", "vocabulary")
 
+# The kinds that the model rules can name. A confirm of one of them runs the rules.
+MODEL_KINDS = ("Dataset", "Field", "MetricBinding")  # no rule names a Relationship
+
 # The edge kinds that each node kind derives from its own payload.
 _DERIVED_BY_KIND: dict[str, tuple[str, ...]] = {
     "Dataset": ("in_source",),
@@ -100,6 +103,7 @@ class FolioGraph:
             self.graph.register(spec)
         self._register_projections()
         self.graph.on("confirm", self._derive_edges)
+        self.graph.on("confirm", self._check_rules)
         self.graph.on("retire", self._retire_derived)
 
     def _register_projections(self) -> None:
@@ -245,6 +249,33 @@ class FolioGraph:
                     by=by,
                     valid_from=node.valid_from,
                 )
+
+    def _check_rules(self, event: dict) -> None:
+        """Refuse a model node that breaks a rule across nodes (``semantic.rules``).
+
+        The caller's transaction rolls the write back. Only a problem that names the new
+        node counts, so an older problem elsewhere does not block the change.
+
+        Limits: the model is read now and when the node starts, so a dated change to another
+        node that breaks this one later is not found. When the model cannot be read at all (a
+        retired field that a metric still names), no rule runs. No API path retires a node or
+        dates a change."""
+        node = event["entity"]
+        if not isinstance(node, Node) or node.kind not in MODEL_KINDS:
+            return
+        from living_reports.semantic.rules import problems
+
+        # Now, and when the node starts to hold if that is later (a dated change).
+        now = self.graph.clock()
+        mine: list[str] = []
+        for when in sorted({now, max(node.valid_from, now)}):
+            try:
+                model = self.model(valid_at=when)
+            except GraphError:
+                return  # an older break elsewhere (a retired field that a metric names)
+            mine += [p.text for p in problems(model) if node.id in p.ids and p.text not in mine]
+        if mine:
+            raise GraphError("; ".join(mine))
 
     def _retire_derived(self, event: dict) -> None:
         rows = [r for r in self.backend.history(event["id"]) if isinstance(r, Node)]

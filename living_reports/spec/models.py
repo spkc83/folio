@@ -71,6 +71,20 @@ class Segmented(_Strict):
     title: str
 
 
+class Series(_Strict):
+    """The values that cited claims read and that no chart of the section draws.
+
+    ``line``: the first claim's ``evidence.series`` (a change or a trend by quarter in a
+    section by month or by region). ``bars``: the first claim's ``evidence.rows`` (the
+    highest store format in a section by region and store format). Every claim in
+    ``claims`` reads values on the same chart."""
+
+    type: Literal["series"] = "series"
+    claims: list[str]
+    title: str
+    form: Literal["line", "bars"] = "line"
+
+
 class Action(_Strict):
     """A recommendation. ``basis`` holds the ids of the claims it follows from."""
 
@@ -80,7 +94,7 @@ class Action(_Strict):
 
 
 Block = Annotated[
-    Prose | Tile | Bars | Line | Table | SmallMultiples | DeltaBars | Segmented | Action,
+    Prose | Tile | Bars | Line | Table | SmallMultiples | DeltaBars | Segmented | Series | Action,
     Field(discriminator="type"),
 ]
 
@@ -152,7 +166,7 @@ class SeriesPoint(BaseModel):
 
 
 class Evidence(BaseModel):
-    """What the evidence drawer shows for a claim."""
+    """The data of a claim: what was counted, its comparison rows, its series, its definition."""
 
     counted: str = ""
     by: str | None = None

@@ -11,6 +11,7 @@ import { derive, withPrevious } from "./cube";
 import { Drill } from "./Drill";
 import { valueText, withMember, withoutMember, withRange, type ScopeFilter } from "./scope";
 import { useDerived, useScope } from "./ScopeContext";
+import { QuerySource } from "./Source";
 
 type ChartBlock = Extract<Block, { query_ref: string }>;
 
@@ -78,10 +79,11 @@ export function Chart({ block }: { block: ChartBlock }) {
     : undefined);
   const onBrush = live && monthly ? (a: string, b: string) => setScope(withRange(scope, a, b)) : undefined;
 
+  const source = <QuerySource queryRef={block.query_ref} />;
   if (block.type === "delta_bars") {
     if (!against) return null;
     if ("reason" in against) return <Unavailable title={block.title} reason={against.reason} />;
-    return <DeltaBars before={against.view} after={query} title={block.title} />;
+    return <DeltaBars before={against.view} after={query} title={block.title} source={source} />;
   }
   if (block.type === "line") {
     const single = live && dims.length === 0 && monthly;
@@ -99,7 +101,7 @@ export function Chart({ block }: { block: ChartBlock }) {
       },
     } : undefined;
     if (previous && "view" in previous) {
-      return <LineChart query={previous.view} title={block.title} compare={compare} />;
+      return <LineChart query={previous.view} title={block.title} compare={compare} source={source} />;
     }
     // A member that the line does not group by: show it against the whole.
     const outside: ScopeFilter[] = single ? scope.filters.filter((f) => !dims.includes(f.dimension)) : [];
@@ -108,24 +110,24 @@ export function Chart({ block }: { block: ChartBlock }) {
       const all = derive(cube!, def, { ...scope, filters: scope.filters.filter((f) => dims.includes(f.dimension)) });
       if ("view" in all) emphasis = { subject: query, whole: all.view, name: outside.map((f) => valueText(f.value, f.dimension)).join(", ") };
     }
-    return <LineChart query={query} title={block.title} compare={compare} emphasis={emphasis} onBrush={onBrush}
+    return <LineChart query={query} title={block.title} compare={compare} emphasis={emphasis} onBrush={onBrush} source={source}
       footer={withHint(onBrush ? "Drag to select a range." : null)} />;
   }
   if (block.type === "table") {
     const onCell = def ? (dimension: string, value: string | null) => setScope(withMember(scope, dimension, value)) : undefined;
-    return <DataTable query={query} title={block.title} onSelect={onCell} dimensions={dims}
+    return <DataTable query={query} title={block.title} onSelect={onCell} dimensions={dims} source={source}
       footer={withHint(onCell ? "Click a value to explore it across the report." : null)} />;
   }
   if (block.type === "small_multiples") {
     const pick = own ? (name: string | null) => setScope(name === null ? withoutMember(scope, own) : withMember(withoutMember(scope, own), own, name)) : undefined;
-    return <SmallMultiples query={query} title={block.title} onSelect={pick} selected={current?.value ?? null} onBrush={onBrush}
+    return <SmallMultiples query={query} title={block.title} onSelect={pick} selected={current?.value ?? null} onBrush={onBrush} source={source}
       footer={withHint(onBrush ? "Drag to select a range." : null)} />;
   }
   if (block.type === "segmented") {
-    return <Segmented query={query} title={block.title} onSelect={onSelect} selected={selectedLabel}
+    return <Segmented query={query} title={block.title} onSelect={onSelect} selected={selectedLabel} source={source}
       footer={withHint(onSelect ? `Click a ${label} to explore it across the report.` : null)} />;
   }
-  return <Bars query={query} title={block.title} onSelect={onSelect} selected={selectedLabel}
+  return <Bars query={query} title={block.title} onSelect={onSelect} selected={selectedLabel} source={source}
     footer={withHint(onSelect ? `Click a ${label} to explore it across the report.` : null)} />;
 }
 

@@ -45,6 +45,8 @@ export function ReportPage() {
   const [outcome, setOutcome] = useState<AskResult | null>(null);
   // A neutral note about the words after a chip edit. Not an error.
   const [notice, setNotice] = useState<string | null>(null);
+  // A finding that "Show in the report" selects in the Narrative.
+  const [shown, setShown] = useState<string | null>(null);
   // A signer is warned once per report before a first change that makes them a contributor.
   const [warned, setWarned] = useState(false);
   const [pending, setPending] = useState<{ run: () => void } | null>(null);
@@ -196,7 +198,7 @@ export function ReportPage() {
           <header className="topbar">
             <div className="tabs" role="tablist">
               {VIEWS.map((v) => (
-                <button key={v.id} role="tab" aria-selected={v.id === view} onClick={() => setParams({ view: v.id }, { replace: true })}>
+                <button key={v.id} role="tab" aria-selected={v.id === view} onClick={() => { setShown(null); setParams({ view: v.id }, { replace: true }); }}>
                   {v.label}
                 </button>
               ))}
@@ -212,9 +214,9 @@ export function ReportPage() {
             <FilterRow />
             <Exploring sections={data.spec.sections.map((s) => ({ ref: sectionRef(s.id), title: s.heading }))} />
             {view === "dashboard" && <Dashboard spec={data.spec} panel={panel} />}
-            {view === "brief" && <Brief spec={data.spec} onEvidence={() => setParams({ view: "evidence" }, { replace: true })} />}
-            {view === "evidence" && <Evidence spec={data.spec} />}
-            {view === "narrative" && <Narrative spec={data.spec} panelFor={(s) => (active?.section_id === s ? panel : null)}
+            {view === "brief" && <Brief spec={data.spec} onShow={(claim) => { setShown(claim); setParams({ view: "narrative" }, { replace: true }); }} onEvidence={() => setParams({ view: "evidence" }, { replace: true })} />}
+            {view === "evidence" && <Evidence spec={data.spec} onShow={(claim) => { setShown(claim); setParams({ view: "narrative" }, { replace: true }); }} />}
+            {view === "narrative" && <Narrative spec={data.spec} initialClaim={shown} panelFor={(s) => (active?.section_id === s ? panel : null)}
               onRewrite={canAsk && canEditWords(currentUser(), data.author)
                 ? (section) => command.mutate({ section, path: "command", body: { command: "regenerate" } }) : undefined}
               slots={canAsk ? sectionSlots({

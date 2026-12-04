@@ -355,3 +355,19 @@ def test_removing_a_section_keeps_claims_that_another_section_cites(ctx, fake_ll
     saved = remove_section(ctx.reports.get(cited.id), "s1", ctx)
     assert "q1.value.fraud_loss" in saved.spec.claims
     assert valid(saved) == []
+
+
+def test_a_chip_rerun_keeps_the_chart_of_a_cited_change(ctx, report):
+    """Words that cite a change by period keep its line after a rerun of the same query."""
+    from living_reports.harness.commands import edit_prose
+    from living_reports.spec.models import Series
+
+    change = next(c for c in report.spec.claims.values() if c.kind == "change" and c.query_ref == "q1")
+    edited = edit_prose(report, "s1", [f"{{claim:{change.id}}}."], ctx, "ana")
+    lines = lambda r: [b for b in r.spec.sections[0].blocks if isinstance(b, Series)]  # noqa: E731
+    assert [b.claims[0] for b in lines(edited)] == [change.id]
+    query = Query(metrics=["fraud_loss"], dimensions=["orders.sales_channel"])
+    saved, dropped, _ = rerun_section(edited, "s1", query, ctx)
+    assert dropped is False
+    assert [b.claims[0] for b in lines(saved)] == [change.id]
+    assert valid(saved) == []

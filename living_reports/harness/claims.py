@@ -771,15 +771,46 @@ def _neighbors(members: list[Member], marked: set[str]) -> list[EvidenceRow]:
     ]
 
 
+def _row_facts(s: _Section, metric: str, seg: dict[str, str]) -> dict[str, str]:
+    """The main query's row facts of ``metric`` for the segment, by period start (ISO date).
+
+    Example: "Revenue by month" has the fact ``q1.revenue.2025-07-01`` for July 2025; a trend
+    over those months cites it, so the line chart can mark the point."""
+    # A filter member (Store format is Flagship) is part of the segment but not of a row's keys.
+    want = {k: v for k, v in seg.items() if k in s.query.dimensions}
+    out = {}
+    for fact in s.facts.values():
+        b = fact.binding
+        if b is None or b.ref != s.ref or b.metric != metric or b.share or not fact.id.startswith(f"{s.ref}."):
+            continue
+        times = [k for k in b.keys if k == "month" or ":" in k]
+        if len(times) != 1 or b.keys[times[0]] is None:
+            continue
+        if {k: v for k, v in b.keys.items() if k != times[0]} == want:
+            out[str(b.keys[times[0]])[:10]] = fact.id
+    return out
+
+
 def _series_facts(s: _Section, metric: str, points: list[Point], grain: str, seg: dict[str, str],
                   slug: str) -> list[str]:
-    """One derived fact per period. A rolled-up period says how many values it sums."""
+    """One derived fact per period. A rolled-up period says how many values it sums.
+
+    A rate or an average is never summed: its points come from a query at their own grain
+    (``{ref}_rollup``, ``{ref}_member_rollup``), so the basis says so."""
     meta = s.main.metric_meta[metric]
     source = s.query.time.grain if s.query.is_time_series else "month"
+    additive = meta.get("agg") in ADDITIVE
+    rows = _row_facts(s, metric, seg) if s.query.is_time_series and grain == source else {}
     ids = []
     for p in points:
+        if p.first.isoformat() in rows and not p.partial:
+            # The value is one row of the main query: cite that row's fact, which the chart draws.
+            ids.append(rows[p.first.isoformat()])
+            continue
         fid = f"{s.ref}.derived.{metric}.{grain}.{slug}.{p.key}"
-        if grain != source:
+        if grain != source and not additive:
+            basis = f"the {_WORD[grain][0]}ly value, computed from the {_WORD[grain][0]}'s rows (not a sum)"
+        elif grain != source:
             basis = f"sum of {p.months // max(1, _SPAN.get(source, 1))} {_WORD[source][0]}ly values"
         else:
             basis = f"the {_WORD[grain][0]}ly value"

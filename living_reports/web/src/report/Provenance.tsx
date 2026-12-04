@@ -1,13 +1,15 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { FactT } from "../lib/api";
 
-type Props = { fact: FactT; onAsk?: () => void; onClose: () => void };
+type Props = { fact: FactT; onAsk?: () => void; onClose: () => void;
+  /** The finding that cites this number, and how to show its data. */
+  finding?: { n: number; show: () => void } };
 
 /**
  * Where one number comes from: metric version, definition, data, query, and check.
  * Built from inline elements only, because a number sits inside a paragraph.
  */
-export function Provenance({ fact, onAsk, onClose }: Props) {
+export function Provenance({ fact, onAsk, onClose, finding }: Props) {
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     box.current?.focus();
@@ -42,8 +44,11 @@ export function Provenance({ fact, onAsk, onClose }: Props) {
           <span className="pop-row" key={name}><span className="pop-key">{name}</span><span>{value}</span></span>
         ))}
       </span>
-      {onAsk && traced && (
-        <span className="acts"><button type="button" className="chip" onClick={onAsk}>Ask about this number</button></span>
+      {(finding || (onAsk && traced)) && (
+        <span className="acts">
+          {finding && <button type="button" className="chip" onClick={finding.show}>Show finding {finding.n} in the charts</button>}
+          {onAsk && traced && <button type="button" className="chip" onClick={onAsk}>Ask about this number</button>}
+        </span>
       )}
     </span>
   );

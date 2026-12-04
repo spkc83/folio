@@ -23,6 +23,7 @@ from living_reports.spec.models import (
     Prose,
     ReportSpec,
     Segmented,
+    Series,
     SmallMultiples,
     Table,
     Tile,
@@ -302,7 +303,15 @@ def validate_spec(
                 issues += _tile_extras(block, queries, where)
             elif isinstance(block, Bars | Line | Table | SmallMultiples | DeltaBars | Segmented):
                 issues += _chart_issues(block, queries, where)
+            elif isinstance(block, Series):
+                issues += _series_issues(block, claims, facts, where)
     return issues
+
+
+def _series_issues(block: Series, claims, facts, where: str) -> list[SpecIssue]:
+    """Each claim of a supporting chart exists. A point whose fact is gone after a refresh
+    shows "No data"; the claim itself is marked stale, so the chart does not block the save."""
+    return [SpecIssue(code="unknown_claim", message=c, path=where) for c in block.claims if c not in claims]
 
 
 def _claim_facts(text: str, where: str, facts, claims) -> list[SpecIssue]:

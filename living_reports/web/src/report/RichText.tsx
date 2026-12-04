@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { Claim } from "../lib/api";
-import { OPENER, useClaims } from "./claims";
+import { useClaims, useVerdict } from "./claims";
 import { useFact } from "./context";
 import { Fact } from "./Fact";
 import { STALE } from "./verdict";
@@ -36,45 +36,40 @@ export function RichText({ text }: { text: string }) {
   return <>{out}</>;
 }
 
-/** A value inside a claim. A press opens the claim's evidence; with no `onOpen` it is plain text. */
-function ClaimFact({ id, onOpen }: { id: string; onOpen?: (el: HTMLElement) => void }) {
+/** A value inside a claim: the same number card as any number, which names the finding. */
+function ClaimFact({ id, claim, plain }: { id: string; claim: string; plain?: boolean }) {
   const fact = useFact(id);
   if (!fact) return <span className="fact" data-verified="false">No data</span>;
-  const verified = fact.state === "ok" && Boolean(fact.query_hash);
-  if (!onOpen) return <span className="fact" data-verified={verified}>{fact.formatted}</span>;
-  return (
-    <button type="button" className="fact fact-btn" data-verified={verified} title={fact.label} {...{ [OPENER]: "" }}
-      onClick={(e) => onOpen(e.currentTarget)}>
-      {fact.formatted}
-    </button>
-  );
+  if (plain) return <span className="fact" data-verified={fact.state === "ok" && Boolean(fact.query_hash)}>{fact.formatted}</span>;
+  return <Fact id={id} claim={claim} />;
 }
 
-/** The words of a claim, which code wrote. Its values open the evidence when `onOpen` is given. */
-export function ClaimText({ claim, text = claim.text, onOpen }: { claim: Claim; text?: string; onOpen?: (el: HTMLElement) => void }) {
+/** The words of a claim, which code wrote. Its values open their number cards unless `plain`. */
+export function ClaimText({ claim, text = claim.text, plain }: { claim: Claim; text?: string; plain?: boolean }) {
   const parts = text.split(FACT);
   return (
     <>
       {parts.map((part, i) =>
-        i % 2 === 1 ? <ClaimFact key={i} id={part} onOpen={onOpen} /> : <Fragment key={i}>{part}</Fragment>,
+        i % 2 === 1 ? <ClaimFact key={i} id={part} claim={claim.id} plain={plain} /> : <Fragment key={i}>{part}</Fragment>,
       )}
     </>
   );
 }
 
-/** The citation number of a claim. It opens and closes the evidence drawer. */
+const MARK = { checked: "✓", stale: "!", unchecked: "" } as const;
+const STATE = { checked: "checked against the data", stale: "not supported by the new data", unchecked: "not checked" } as const;
+
+/** The citation of a claim: its number and its check state. A press shows its rows in the charts. */
 export function Cite({ id }: { id: string }) {
-  const { numbers, openId, drawerId, toggle } = useClaims();
+  const { numbers, activeId, toggle } = useClaims();
+  const verdict = useVerdict()(id);
   const n = numbers[id];
   if (!n) return null;
   return (
-    <sup className="cite-sup">
-      <button type="button" className="cite" aria-label={`Evidence ${n}`} aria-expanded={openId === id}
-        aria-controls={openId === id ? drawerId : undefined}
-        {...{ [OPENER]: "" }} onClick={(e) => toggle(id, e.currentTarget)}>
-        {n}
-      </button>
-    </sup>
+    <button type="button" className="cite" data-verdict={verdict} aria-pressed={activeId === id}
+      aria-label={`Finding ${n}, ${STATE[verdict]}. Show its data in the charts.`} onClick={(e) => toggle(id, e.currentTarget)}>
+      {n}<span className="cite-mark" aria-hidden="true">{MARK[verdict]}</span>
+    </button>
   );
 }
 
@@ -94,20 +89,19 @@ function WordRef({ id }: { id: string }) {
 
 /** A claim token: the claim's words, its citation, and a mark when the data no longer supports it. */
 function ClaimRef({ id, mid }: { id: string; mid: boolean }) {
-  const { claims, stale, toggle } = useClaims();
+  const { claims, stale } = useClaims();
   const claim = claims[id];
   if (!claim) return <span className="fact" data-verified="false">No data</span>;
   const isStale = stale.has(id);
-  const open = (el: HTMLElement) => toggle(id, el);
   const text = mid ? inlineText(claim) : claim.text;
   // Tokens hold no spaces, so the text after the last space is whole words and tokens.
   const cut = text.search(/\s\S*$/) + 1;
   const [head, tail] = [text.slice(0, cut), text.slice(cut)];
   return (
     <span className="claim" data-stale={isStale || undefined}>
-      <ClaimText claim={claim} text={head} onOpen={open} />
+      <ClaimText claim={claim} text={head} />
       {/* The last word and the citation stay on one line. */}
-      <span className="nowrap"><ClaimText claim={claim} text={tail} onOpen={open} /><Cite id={id} /></span>
+      <span className="nowrap"><ClaimText claim={claim} text={tail} /><Cite id={id} /></span>
       {isStale && <span className="stale-note">{STALE}</span>}
     </span>
   );

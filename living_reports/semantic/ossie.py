@@ -39,6 +39,7 @@ from living_reports.semantic.kinds import (
     SqlExpression,
 )
 from living_reports.semantic.model import Metric, SemanticModel, default_label
+from living_reports.semantic.rules import TIME_TYPES
 from living_reports.sources.base import Catalog, TableInfo
 
 OSSIE_VERSION = "0.2.0.dev0"
@@ -448,6 +449,10 @@ def document_to_changes(
             payload, reason = _field_payload(f, d.name, columns)
             if payload is None:
                 drop(member, "Field", reason)
+                continue
+            if payload.dimension is not None and payload.dimension.is_time and payload.type not in TIME_TYPES:
+                # The graph refuses it (semantic/rules.py); it must not become the time field.
+                drop(member, "Field", f"a time dimension must be a date, and this is a {payload.type} field")
                 continue
             if payload.dimension is not None and payload.dimension.is_time and time_field is None:
                 time_field = payload.name

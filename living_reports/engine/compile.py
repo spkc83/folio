@@ -22,6 +22,7 @@ from living_reports.engine.paths import Join, join_path
 from living_reports.engine.query import Filter, FilterGroup, Having, Query
 from living_reports.semantic.kinds import FilterSpec, Measure
 from living_reports.semantic.model import Metric, SemanticModel
+from living_reports.semantic.rules import TIME_TYPES
 
 _SQL_TYPES = {
     "string": "TEXT",
@@ -239,11 +240,17 @@ class _Compiler:
         if self.q.time is None:
             return None
         if self.q.time.field is not None:
-            return self.q.time.field
-        base = self.model.dataset(self.bases[0])
-        if base.time_field is None:
-            raise OutOfScope(f"{base.name} has no time field", [])
-        return f"{base.name}.{base.time_field}"
+            member = self.q.time.field
+        else:
+            base = self.model.dataset(self.bases[0])
+            member = f"{base.name}.{base.time_field}" if base.time_field else None
+            if member not in self.model.members:
+                raise OutOfScope(f"{base.name} has no time field", [])
+        field = self.model.field(member)
+        if field.type not in TIME_TYPES:
+            raise OutOfScope(f"{field.label} is not a date, so it cannot set a time range or a grain",
+                             [member])
+        return member
 
     # Members a base needs
 

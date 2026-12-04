@@ -30,19 +30,22 @@ export function omissionText(section: Section): string {
   return review.outdated ? OUTDATED : REVIEWED;
 }
 
+const CHECKED_MARKS = "Underlined numbers and marked findings are checked against the data.";
+
 /**
- * The check of the words around one claim, for its evidence drawer. The claim itself is
- * proven; this line says, without alarm, how the rest of the paragraph was checked.
+ * The legend of a section: what code checked, and how the other words were checked.
+ * Example: "Underlined numbers and marked findings are checked against the data. A second
+ * model reviewed the other words: probable, not proven."
  */
-export function aroundText(section: Section): string {
+export function legendText(section: Section): string {
   const review = section.review;
   const wording = review?.wording ?? (section.narration === "code" ? "code" : "none");
-  if (wording === "connectors") return "The other words of the paragraph only connect the claims. Code checked them.";
-  if (wording === "code") return "Code wrote the other words of the paragraph.";
+  if (wording === "connectors") return `${CHECKED_MARKS} The other words only connect them, and code checked them too.`;
+  if (wording === "code") return CHECKED_MARKS; // the section note already says that code wrote the words
   if (wording === "model") {
     return review?.outdated
-      ? "A second model read the other words of the paragraph before the data changed."
-      : "A second model read the other words of the paragraph. Code did not check them.";
+      ? `${CHECKED_MARKS} A second model reviewed the other words before the data changed. Not reviewed since.`
+      : `${CHECKED_MARKS} A second model reviewed the other words: probable, not proven.`;
   }
-  return "No one checked the other words of the paragraph.";
+  return `${CHECKED_MARKS} No one checked the other words.`;
 }

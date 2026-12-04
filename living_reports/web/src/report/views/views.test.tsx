@@ -72,11 +72,12 @@ test("the why card's mini table keeps the top 4 rows and the highlighted row", (
   expect(rows.map((r) => r.firstElementChild!.textContent)).toEqual(["A", "B", "C", "D", "West"]);
 });
 
-test("a citation in the brief opens the evidence drawer", async () => {
+test("a citation in the brief shows that finding in the report", async () => {
   const user = userEvent.setup();
-  renderWith((d) => <Brief spec={d.spec} onEvidence={() => undefined} />);
-  await user.click(screen.getByRole("button", { name: "Evidence 2" }));
-  expect(screen.getByRole("dialog", { name: "Evidence 2" })).toBeTruthy();
+  const onShow = vi.fn();
+  renderWith((d) => <Brief spec={d.spec} onEvidence={() => undefined} onShow={onShow} />);
+  await user.click(screen.getAllByRole("button", { name: /^Finding 2,/ })[0]);
+  expect(onShow).toHaveBeenCalledWith("q1.extreme.South");
 });
 
 test("an old brief with no claims renders as before", () => {
@@ -102,16 +103,19 @@ test("Claims and proof lists each claim in reading order with its numbers", () =
   expect(cards[3].textContent).toContain("Fraud loss for West rose in 2 of 3 half-years");
 });
 
-test("Open the evidence opens the drawer for that claim", async () => {
+test("Show in the report sends the claim to the Narrative; with no handler there is no button", async () => {
   const user = userEvent.setup();
-  renderWith((d) => <Evidence spec={d.spec} />);
+  const onShow = vi.fn();
+  renderWith((d) => <Evidence spec={d.spec} onShow={onShow} />);
   const card = screen.getAllByRole("article")[2];
-  const button = within(card).getByRole("button", { name: "Open the evidence" });
-  await user.click(button);
-  const drawer = screen.getByRole("dialog", { name: "Evidence 3" });
-  expect(within(drawer).getByText("How it changed")).toBeTruthy();
-  await user.keyboard("{Escape}");
-  expect(document.activeElement).toBe(button);
+  await user.click(within(card).getByRole("button", { name: "Show in the report" }));
+  expect(onShow).toHaveBeenCalledWith("q2.change.West");
+});
+
+test("the Narrative opens with a finding selected", () => {
+  const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} initialClaim="q1.rank.West" />);
+  expect(screen.getByRole("button", { name: /^Finding 1,/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[data-focus="hit"] .card-title')!.textContent).toBe("Fraud loss by region");
 });
 
 test("For auditors is collapsed and holds the lineage in plain words", async () => {
@@ -157,9 +161,9 @@ test("the narrative renders claims with citations in reading order", () => {
   const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />);
   const paragraphs = [...container.querySelectorAll("p.prose")].map((p) => p.textContent);
   expect(paragraphs[0]).toBe(
-    "West had the lowest fraud loss of the 4 regions ($9.29M, 19.03% of the total)1. By contrast, South had the largest fraud loss of the 4 regions ($15.84M, 32.44% of the total)2.",
+    "West had the lowest fraud loss of the 4 regions ($9.29M, 19.03% of the total)1✓. By contrast, South had the largest fraud loss of the 4 regions ($15.84M, 32.44% of the total)2✓.",
   );
-  expect(paragraphs).toContain("Fraud loss for West rose from $2.11M in 2024 H1 to $2.63M in 2025 Jul–Nov3.");
+  expect(paragraphs).toContain("Fraud loss for West rose from $2.11M in 2024 H1 to $2.63M in 2025 Jul–Nov3✓.");
 });
 
 test("a section written by code says so", () => {
@@ -183,8 +187,9 @@ test("a recommendation is labeled and cites its basis", async () => {
   renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />);
   const rec = screen.getByRole("note", { name: "Recommendation" });
   expect(rec.textContent).toContain("Review fraud controls in the South first.");
-  await user.click(within(rec).getByRole("button", { name: "Evidence 2" }));
-  expect(screen.getByRole("dialog", { name: "Evidence 2" })).toBeTruthy();
+  const chip = within(rec).getByRole("button", { name: /^Finding 2,/ });
+  await user.click(chip);
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
 });
 
 test("stale claims are marked and the section offers a rewrite", async () => {
@@ -275,5 +280,5 @@ test("duplicate basis ids render one citation", () => {
   data.spec.sections[0].blocks[3] = { type: "action", text: "Review the South.", basis: ["q1.extreme.South", "q1.extreme.South"] };
   renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
   const rec = screen.getByRole("note", { name: "Recommendation" });
-  expect(within(rec).getAllByRole("button", { name: "Evidence 2" })).toHaveLength(1);
+  expect(within(rec).getAllByRole("button", { name: /^Finding 2,/ })).toHaveLength(1);
 });

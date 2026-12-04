@@ -1,12 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Section } from "../lib/api";
-import { ClaimsProvider } from "./claims";
 import { claimsPayload } from "./claimsFixture";
 import { renderWith } from "./claimsHarness";
 import { omissionText, wordingText } from "./review";
-import { RichText } from "./RichText";
 import { Evidence } from "./views/Evidence";
+import { Narrative } from "./views/Narrative";
 
 const section = (over: Partial<Section>): Section =>
   ({ id: "s1", heading: "h", intent: "q", blocks: [], decisions: [], narration: "model", ...over });
@@ -67,28 +66,20 @@ test("the auditors see which model reviewed the words", async () => {
   expect(screen.getByText("Regions: words reviewed by decider")).toBeTruthy();
 });
 
-test("the evidence of a claim says how the words around it were checked", async () => {
-  const user = userEvent.setup();
+test("each section's legend says what code checked and how the other words were checked", () => {
   const data = claimsPayload();
   data.spec.sections[0].review = { wording: "none", omissions: "none" };
-  renderWith((d) => (
-    <ClaimsProvider spec={d.spec}><p className="prose"><RichText text="{claim:q1.rank.West}" /></p></ClaimsProvider>
-  ), data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog", { name: "Evidence 1" });
-  expect(within(drawer).getByText("✓ Checked against the data")).toBeTruthy();
-  expect(within(drawer).getByText("No one checked the other words of the paragraph.")).toBeTruthy();
+  const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
+  const [first, second] = [...container.querySelectorAll(".legend-line")].map((l) => l.textContent);
+  expect(first).toBe("Underlined numbers and marked findings are checked against the data. No one checked the other words.");
+  // Section 2 was written by code: its note says so, so the legend does not repeat it.
+  expect(second).toBe("Underlined numbers and marked findings are checked against the data.");
 });
 
-test("the drawer says which words a second model read, without a warning", async () => {
-  const user = userEvent.setup();
+test("the legend says which words a second model read, without a warning", () => {
   const data = claimsPayload();
   data.spec.sections[0].review = { wording: "model", omissions: "model" };
-  renderWith((d) => (
-    <ClaimsProvider spec={d.spec}><p className="prose"><RichText text="{claim:q1.rank.West}" /></p></ClaimsProvider>
-  ), data);
-  await user.click(screen.getByRole("button", { name: "Evidence 1" }));
-  const drawer = screen.getByRole("dialog", { name: "Evidence 1" });
-  expect(within(drawer).getByText("A second model read the other words of the paragraph. Code did not check them.")).toBeTruthy();
-  expect(within(drawer).queryByText(/Probable, not proven/)).toBeNull();
+  const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
+  expect(container.querySelector(".legend-line")!.textContent).toBe(
+    "Underlined numbers and marked findings are checked against the data. A second model reviewed the other words: probable, not proven.");
 });

@@ -13,9 +13,11 @@ from living_reports.engine.query import stored_query
 from living_reports.harness.builder import (
     AskContext,
     build_cube_into,
+    drawn_facts,
     prepare_section,
     run_section,
     section_blocks,
+    series_blocks,
 )
 from living_reports.harness.claims import cross_facts, keep_stale_facts, outdated_reviews, recheck
 from living_reports.harness.commands import ref_for
@@ -306,8 +308,10 @@ def _rebuilt_spec(report: StoredReport, facts, results, model: SemanticModel):
         end = [b for b in section.blocks if isinstance(b, Action)]
         query = stored_query(definition, model)
         built = section_blocks(query, ref, results, list(facts.values()))
+        texts = [b.text for b in (*keep, *end)] + [f"{{claim:{c}}}" for b in end for c in b.basis]
+        lines = series_blocks(texts, report.spec.claims, drawn_facts(results.get(ref), ref), facts)
         sections.append(Section(**{**section.model_dump(), "blocks": []}).model_copy(
-            update={"blocks": [*keep, *built, *end]}
+            update={"blocks": [*keep, *built, *lines, *end]}
         ))
     return report.spec.model_copy(update={"sections": sections})
 

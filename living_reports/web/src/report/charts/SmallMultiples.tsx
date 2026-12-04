@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { columnLabel, type QueryView } from "../../lib/api";
+import { useFocus } from "../claims";
 import { ChartCard } from "./ChartCard";
 import { linear, niceTicks, tickFormat } from "./scale";
 import { num, periodLabel, shape } from "./series";
@@ -14,10 +15,11 @@ type Props = {
   query: QueryView; title: string;
   onSelect?: (name: string | null) => void; selected?: string | null;
   onBrush?: (a: string, b: string) => void;
-  footer?: ReactNode;
+  footer?: ReactNode; source?: ReactNode;
 };
 
-export function SmallMultiples({ query, title, onSelect, selected, onBrush, footer }: Props) {
+export function SmallMultiples({ query, title, onSelect, selected, onBrush, footer, source }: Props) {
+  const focus = useFocus(query.points.map((p) => p.fact_id));
   const [at, setAt] = useState<number | null>(null);
   const [brush, setBrush] = useState<[number, number] | null>(null);
   const dragging = useRef(false);
@@ -76,7 +78,7 @@ export function SmallMultiples({ query, title, onSelect, selected, onBrush, foot
   };
 
   return (
-    <ChartCard title={title} table={twin} footer={footer}>
+    <ChartCard title={title} table={twin} footer={footer} focus={focus} source={source}>
       {n === 0 && <p className="empty">No data for this selection.</p>}
       {n > 0 && (
         <div className="line-wrap">

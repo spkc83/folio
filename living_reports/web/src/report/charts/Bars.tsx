@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { columnLabel, type QueryView } from "../../lib/api";
+import { useCited, useFocus } from "../claims";
 import { displayParts } from "../labels";
 import { ChartCard } from "./ChartCard";
 import { TableTwin } from "./TableTwin";
@@ -13,10 +14,11 @@ type Props = {
   query: QueryView; title: string; emphasis?: string;
   /** Cross-filter: a click selects the member, and a click on the selected member clears it. */
   onSelect?: (label: string | null) => void; selected?: string | null;
-  footer?: ReactNode;
+  footer?: ReactNode; source?: ReactNode;
 };
 
-export function Bars({ query, title, emphasis, onSelect, selected, footer }: Props) {
+export function Bars({ query, title, emphasis, onSelect, selected, footer, source }: Props) {
+  const { on, hit } = useCited();
   const [active, setActive] = useState<number | null>(null);
   const points = query.points;
   const values = points.map((p) => (typeof p.value === "number" && Number.isFinite(p.value) ? p.value : 0));
@@ -30,8 +32,9 @@ export function Bars({ query, title, emphasis, onSelect, selected, footer }: Pro
       rows={points.map((p) => [pretty(p.label, query.columns), p.formatted])} />
   );
   const hovered = active === null ? null : points[active];
+  const focus = useFocus(points.map((p) => p.fact_id));
   return (
-    <ChartCard title={title} table={twin} footer={footer}>
+    <ChartCard title={title} table={twin} footer={footer} focus={focus} source={source}>
       {points.length === 0 && <p className="empty">No data for this selection.</p>}
       <div className="barlist" role="group" aria-label={summary} onPointerLeave={() => setActive(null)}>
         {hovered && (
@@ -43,7 +46,7 @@ export function Bars({ query, title, emphasis, onSelect, selected, footer }: Pro
           const dim = focus !== undefined && focus !== null && p.label !== focus;
           const pressed = onSelect ? p.label === selected : undefined;
           return (
-            <button type="button" className="bar-row" key={p.fact_id}
+            <button type="button" className="bar-row" key={p.fact_id} data-hit={on ? hit(p.fact_id) : undefined}
               aria-label={`${pretty(p.label, query.columns)}, ${p.formatted}`} aria-pressed={pressed}
               onClick={onSelect ? () => onSelect(p.label === selected ? null : p.label) : undefined}
               onPointerEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)}>
