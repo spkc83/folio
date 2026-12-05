@@ -4,13 +4,16 @@ Move up one rung only after a validation failure. Clarifying and out-of-scope an
 are correct outcomes, so they never move up.
 """
 import hashlib
+import logging
 import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from living_reports.config import get_settings
+from living_reports.engine import OutOfScope, Query, QueryRejected
 from living_reports.harness import progress
+from living_reports.harness.agent import needs_loop, run_agent
 from living_reports.harness.builder import (
     UNAVAILABLE,
     AskContext,
@@ -39,7 +42,8 @@ from living_reports.sources.registry import source_for
 from living_reports.spec.models import VIEW_FOR_OBJECTIVE, Prose, ReportSpec, Section
 from living_reports.spec.validate import validate_spec
 
-Rung = Literal["cache", "certified", "small_spec", "code_mode", "frontier"]
+Rung = Literal["cache", "certified", "small_spec", "agent", "code_mode", "frontier"]
+log = logging.getLogger(__name__)
 FAILED = "This question needs a person. The system could not give a valid answer."
 
 _CODE = """Write TypeScript that answers the question with the tools below. Reply with JSON only:
@@ -90,7 +94,7 @@ def _key(question: str, ctx: AskContext, selection: Selection | None = None) -> 
 
 # The version of the answer pipeline (routing and narration). A cached answer from an older one
 # is not served.
-NARRATION_VERSION = "claims-18"
+NARRATION_VERSION = "claims-19"
 
 
 def _pipeline() -> str:
@@ -99,9 +103,11 @@ def _pipeline() -> str:
     A new decision model, judge, threshold, or narration version must not serve an answer
     made without it."""
     s = get_settings()
+    # The loop adds a value only when it is on: turning it on or off gives other keys.
+    loop = ("agent-3",) if s.agent_loop else ()
     return "|".join(
         str(v)
-        for v in (
+        for v in (*loop,
             NARRATION_VERSION,
             s.narrate_attempts,
             s.decide_model,
@@ -111,6 +117,7 @@ def _pipeline() -> str:
             s.decide_unsure,
             s.decide_answerable_floor,
             s.judge_floor,
+            s.value_pick_min,
         )
     )
 
@@ -184,12 +191,47 @@ def _code_answer(question: str, routed: RoutedQuestion, ctx: AskContext) -> AskR
     return AskResult(kind="report", report_id=saved.id, view=view, cost=_cost(ctx))
 
 
+def _loop(question: str, routed: RoutedQuestion, ctx: AskContext) -> AskResult | None:
+    """The agent loop's answer, or ``None`` (marked as a fallback) so that the routed query answers."""
+    ctx.rung = "agent"
+    try:
+        looped = run_agent(question, routed, ctx)
+    except (ModelUnavailable, SourceError, InvalidModelOutput, ValueError, OutOfScope, QueryRejected):
+        log.exception("The agent loop failed; the routed query answers")
+        looped = None
+    if looped is None:
+        ctx.agent["fallback"] = True
+        ctx.rung = "small_spec"
+    return looped
+
+
+def answer_chosen(question: str, report_id: str | None, ctx: AskContext, choice: dict,
+                  objective=None, selection: Selection | None = None) -> AskResult:
+    """The answer to a clarify option that the person selected.
+
+    A cause question in a new report goes through the agent loop, with the selected query as
+    the routed query. Example: "Why did revenue grow in 2025?" asks "Revenue or Units?"; the
+    selection "Revenue" then starts the loop from revenue."""
+    if report_id is None and selection is None:
+        try:
+            query = Query.model_validate(choice)
+        except ValueError:
+            query = None
+        routed = RoutedQuestion(objective=objective or "why", query=query)
+        if query is not None and needs_loop(routed, question, None, None, ctx.store.graph.model()):
+            looped = _loop(question, routed, ctx)
+            if looped is not None:
+                return looped.model_copy(update={"cost": _cost(ctx)})
+    return answer(question, report_id, ctx, choice, objective, selection=selection)
+
+
 def _first_rung(
     question: str, report_id, ctx: AskContext, selection: Selection | None = None
 ) -> tuple[Rung, AskResult | None]:
     ctx.rung = "small_spec"
     try:
-        routed = route(question, ctx.store, ctx.source_id, ctx.turn_id, ctx.tier)
+        routed = route(question, ctx.store, ctx.source_id, ctx.turn_id, ctx.tier,
+                       new_report=report_id is None and selection is None)
         ctx.routes.append(routed.route)
     except ModelUnavailable:
         return "small_spec", AskResult(kind="failed", message=UNAVAILABLE, cost=_cost(ctx))
@@ -199,6 +241,10 @@ def _first_rung(
         return "small_spec", None
     if routed.doubt and get_settings().frontier_model:
         return "small_spec", None  # the router and the decision model disagree: ask the next rung
+    if needs_loop(routed, question, report_id, selection, ctx.store.graph.model()):
+        looped = _loop(question, routed, ctx)
+        if looped is not None:
+            return "agent", looped
     # Code mode cannot apply a selection, so a selected question stays on the spec rung.
     if routed.multi_step and report_id is None and selection is None and routed.query and deno_path():
         ctx.rung = "code_mode"

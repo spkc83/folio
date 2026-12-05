@@ -479,3 +479,67 @@ def test_a_total_since_a_date_keeps_the_router_start(fake_llm, seeded):
     fake_llm.push(draft(query={"metrics": ["fraud_loss"], "time": {"start": "2025-03-01"}}))
     r = route("What was the fraud loss since March 2025?", seeded, "duckdb_demo", "t")
     assert str(r.query.time.start) == "2025-03-01"
+
+
+def test_with_the_loop_on_a_cause_question_is_not_stopped_by_a_doubt(fake_llm, seeded, decider, monkeypatch):
+    # The loop searches the data for the cause, so the decision model's doubt about a "why"
+    # question in a new report does not refuse a query that compiles.
+    monkeypatch.setenv("LR_AGENT_LOOP", "1")
+    decider.answerable = 0.05
+    decider.metrics = {"fraud_rate": 0.9, "fraud_loss": 0.05, "order_count": 0.05}
+    why = "Why did the fraud rate rise in 2025?"
+    fake_llm.push(draft(query={"metrics": ["fraud_rate"]}))
+    r = route(why, seeded, "duckdb_demo", "t", new_report=True)
+    assert r.query is not None, r
+    assert r.query.metrics == ["fraud_rate"] and r.out_of_scope is None
+    monkeypatch.setenv("LR_AGENT_LOOP", "0")
+    fake_llm.push(draft(query={"metrics": ["fraud_rate"]}))
+    assert route(why, seeded, "duckdb_demo", "t", new_report=True).out_of_scope
+
+
+@pytest.mark.parametrize("question, metric, new_report", [
+    ("Why did the fraud rate rise in 2025?", "fraud_rate", False),  # a follow-up: no loop runs
+    ("Why is customer satisfaction falling?", "order_count", True),  # names no metric
+    ("What is the reason the fraud rate will rise next year?", "fraud_rate", True),  # a forecast
+    ("Explain the fraud rate forecast for 2027.", "fraud_rate", True),
+])
+def test_the_doubt_still_refuses_a_cause_question_that_the_loop_cannot_search(
+        fake_llm, seeded, decider, monkeypatch, question, metric, new_report):
+    monkeypatch.setenv("LR_AGENT_LOOP", "1")
+    decider.answerable = 0.05
+    decider.metrics = {"fraud_rate": 0.9, "fraud_loss": 0.05, "order_count": 0.05}
+    fake_llm.push(draft(query={"metrics": [metric]}))
+    assert route(question, seeded, "duckdb_demo", "t", new_report=new_report).out_of_scope
+
+
+def test_with_the_loop_on_a_cause_question_uses_the_first_option(fake_llm, seeded, monkeypatch):
+    monkeypatch.setenv("LR_AGENT_LOOP", "1")
+    options = draft(clarify={"question": "Value or count?", "options": [
+        {"label": "Value", "query": LOSS}, {"label": "Count", "query": COUNT}]})
+    fake_llm.push(options)
+    r = route("What is driving the fraud loss up?", seeded, "duckdb_demo", "t", new_report=True)
+    assert r.clarify is None and r.query.metrics == ["fraud_loss"]
+    assert any(a.text == "Used: Value." for a in r.assumptions)
+    # A question that names no metric, or a follow-up, still gets the clarify.
+    fake_llm.push(options)
+    assert route("What is driving it up?", seeded, "duckdb_demo", "t", new_report=True).clarify
+    fake_llm.push(options)
+    assert route("What is driving the fraud loss up?", seeded, "duckdb_demo", "t").clarify
+
+
+def test_with_the_loop_on_two_close_measures_use_the_router_one(fake_llm, seeded, decider, monkeypatch):
+    monkeypatch.setenv("LR_AGENT_LOOP", "1")
+    decider.metrics = {"fraud_loss": 0.5, "fraud_rate": 0.45, "order_count": 0.05}  # vague
+    fake_llm.push(draft(query={"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"]}))
+    r = route("Why did fraud loss rise by channel?", seeded, "duckdb_demo", "t", new_report=True)
+    assert r.clarify is None and r.query.metrics == ["fraud_loss"]
+    assert any(a.text.startswith("Used: Fraud loss") for a in r.assumptions), r.assumptions
+
+
+def test_with_the_loop_on_a_confident_other_metric_still_asks(fake_llm, seeded, decider, monkeypatch):
+    # The router reads fraud loss; the decision model is sure of the fraud rate: the person chooses.
+    monkeypatch.setenv("LR_AGENT_LOOP", "1")
+    decider.metrics = {"fraud_rate": 0.9, "fraud_loss": 0.05, "order_count": 0.05}
+    fake_llm.push(draft(query={"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"]}))
+    r = route("Why is the fraud loss so high by channel?", seeded, "duckdb_demo", "t", new_report=True)
+    assert r.clarify is not None and r.query is None

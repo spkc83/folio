@@ -87,6 +87,9 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | `LR_DECIDE_ANSWERABLE_FLOOR` | `0.3` | Below this probability, the question is not answerable |
 | `LR_JUDGE_FLOOR` | `0.5` | Below this probability, the judge rejects a draft |
 | `LR_NARRATE_ATTEMPTS` | `3` | Drafts the model gets before code writes the section. |
+| `LR_VALUE_PICK_MIN` | `0.5` | Below this probability, the decision model's choice of a near filter value counts as "none of these", and Folio asks which value the person means |
+| `LR_AGENT_LOOP` | `false` | Answer a "why" or multi-step question with the agent loop. See "Agent loop" in the reference. |
+| `LR_AGENT_MAX_COST` | `0.02` | The agent loop stops when the question costs more than this value, in US dollars |
 | `LR_RANK_FOLLOW_UPS` | `false` | Order the follow-up chips with the decision model |
 | `LR_RANK_MODEL` | `LR_DECIDE_MODEL` | Decision model that orders the follow-up chips, for example `gemini/gemini-decision-1` while a local model routes |
 | `LR_DEMO_MODE` | `true` | Allows the demo user header. Set `false` to reject it. |

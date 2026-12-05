@@ -94,20 +94,89 @@ With `LR_ROUTE_MODE=model`, the language model routes every question. When the l
    - One explicit period: a year, a month and a year, a quarter, or "last month", "last quarter", "last year", or "this year". "Last" means the last complete period in the data. "This" means the calendar period that holds the last day of the data, to its end. Example: with data to 30 November 2025, "this year" is 1 January 2025 to 1 January 2026. Thus a certified question about "this year" counts the December rows when they arrive.
    - A start date: "after" or "since" before a period. "After March 2025" gives 1 April 2025. "Since March 2025" gives 1 March 2025. This is not the period "March 2025".
    - A count of items, such as "top 3".
+   - A value of a large dimension. The router prompt lists the values of a dimension only when it has 12 values or fewer. For a larger dimension, Folio keeps a value index: up to 5,000 values for each dimension, read once for each data time. Code joins the words of the question (1 to 4 words, in lower case) to the index. A dimension with more than 5,000 values has no index.
 2. **Code fills the gaps.** If the router query has no filter on that dimension, no time range, or no limit, Folio adds the item that the question names. The report shows an assumption for each added item. If the filled query does not compile, Folio keeps the router query.
    - If the router gives only one bound of the named period, Folio adds the other bound. Example: for "What was the revenue in 2024?", the router query `{"start": "2024-01-01"}` gets `"end": "2025-01-01"`. Without the end, the answer includes 2024 and all later data.
    - If the question has a start date and asks how a value moves ("change", "moving", "grew"), the series also shows the months before the start date. A change needs a "before" to compare with. Example: for "How did attrition for Junior engineers change after March 2025?", the router query `{"start": "2025-04-01", "grain": "month"}` loses its start. The report shows the assumption "The months before April 2025 too, to compare." Folio removes only a start that is the start date or the month before it. A question with no movement word keeps its start: "What was the revenue since March 2025?" counts from 1 March 2025.
    - If the router breaks down by a dimension and also filters that dimension to one value, Folio removes the breakdown and keeps the filter. Example: "gross margin by channel, where the channel is Online" gives one row. Folio shows the one number. A filter inside an "or" group does not count.
-3. **The decision model checks the reading (first rung only).** It gets the question, and the metrics of the graph with their definitions and synonyms. It answers two questions: can the metrics answer the question, and which metric does the question ask about?
+3. **Code checks the filter values.** Each filter value of an indexed dimension must be a stored value. Code compares the value with the index in lower case and writes the stored spelling.
+   - If the value is not in the index, code finds the near values (Jaro-Winkler similarity 0.85 or more, 5 at most). If one value is near, Folio uses it and shows an assumption. Example: "Sales in Nort region" gives `region = North` and the assumption 'Read "Nort" as North.'
+   - If two or more values are near, the decision model selects one of them or "none of these". A probability below `LR_VALUE_PICK_MIN` counts as "none". For "none", or with no decision model, Folio asks which value the person means. Example: for "Revenue for store Leeds" with the stores "Leeds Central" and "Leeds North", Folio asks "Leeds North" or "Leeds Central".
+   - If no value is near, the filter stays. The query then finds no rows, and Folio says so.
+4. **The decision model checks the reading (first rung only).** It gets the question, and the metrics of the graph with their definitions and synonyms. It answers two questions: can the metrics answer the question, and which metric does the question ask about?
    - If the router gave a query and the decision model finds the question not answerable, the route carries a doubt. The ladder then asks the frontier model. With no frontier model, the answer is "out of scope", and the person can use Explore.
    - If the router refused and the decision model is confident of one metric, the ladder also asks the frontier model. With no frontier model, the refusal stays.
    - If the two most probable metrics are close and the router selected one of them, Folio asks which measure the person means. Example: if the router selects revenue for "How much did we make by channel?" and gross profit is close, Folio asks "Revenue by Channel" or "Gross profit by Channel".
    - If the decision model is confident of a metric that the router did not select, Folio asks the same question with the two readings.
    - If the question names no metric, Folio asks the same question with the router's metric and the most probable other metric of the decision model. A name, a synonym, or the last word of a name counts: "margin" names "Gross margin". Example: for "How is the business doing?", if the router selects revenue and the decision model prefers gross margin, Folio asks "Revenue" or "Gross margin". A refusal stays a refusal.
    - Folio compiles each option before it shows it. If the options give the same result, Folio uses the router query.
-4. **The judge checks the narration.** After the code checks pass, the judge (`LR_JUDGE_MODEL`, default `LR_DECIDE_MODEL`) reads the text of the section with its data brief, and answers up to four yes-or-no questions (see "Claims and evidence", step 5). The judge does not read the title or the heading. A question below `LR_JUDGE_FLOOR` goes back to the writer as a repair note, the same as a failed code check. After `LR_NARRATE_ATTEMPTS` drafts, the ladder asks the next rung, or code writes the section.
+5. **The judge checks the narration.** After the code checks pass, the judge (`LR_JUDGE_MODEL`, default `LR_DECIDE_MODEL`) reads the text of the section with its data brief, and answers up to four yes-or-no questions (see "Claims and evidence", step 5). The judge does not read the title or the heading. A question below `LR_JUDGE_FLOOR` goes back to the writer as a repair note, the same as a failed code check. After `LR_NARRATE_ATTEMPTS` drafts, the ladder asks the next rung, or code writes the section.
 
-The answer cache key includes the decision model, the route mode, the judge, and the four thresholds. Thus a change to one of these settings does not use an old answer.
+The answer cache key includes the decision model, the route mode, the judge, and the five thresholds. Thus a change to one of these settings does not use an old answer.
+
+## Agent loop (why questions)
+
+A "why" question needs more than one query. The first query shows the change. A second query shows what moved with it. With `LR_AGENT_LOOP=1`, Folio answers such a question with a bounded loop: the language model runs a query, reads the result, and selects the next step. The loop is off by default.
+
+Example (retail demo): "Why did Electronics gross margin fall in 2025?"
+
+1. Code runs the routed query as step `a0`: gross margin for Electronics by quarter. The model reads 28.2% in Q1 and Q2 and 19.2% in Q3 and Q4.
+2. The model runs the discount rate with the same filter and grain (step `a1`). It reads 10.8% in Q1 and 20.7% in Q3.
+3. The model finishes. It keeps `a0` as the lead section and `a1` as a supporting section.
+
+Folio uses the loop when all of these conditions are true:
+
+- The question has a cause word, or the router marks the question as multi-step. The cause words are "why", "drove", "driving", "driven", "driver", "drivers", "cause", "causes", "caused", "causing", "behind", "reason", "reasons", "explain", "explains", and "explained". A word inside the name of a metric or a dimension does not count: "Show leavers by leave reason." asks for a breakdown. "Drives" is not a cause word: "Which channel drives the most revenue?" is one query.
+- The router gives a query. After a clarify, the option that the person selects starts the loop.
+- The question starts a new report. A follow-up or a selected question does not use the loop.
+
+With the loop on, the router does not stop some cause questions for two reasons that apply to other questions. If the decision model doubts that the metrics can answer the question, Folio still uses the router's query, because the loop looks for the cause in the data. If the router offers two measures (for example the fraud rate and the fraud cases), Folio uses the first one and shows it as an assumption ("Used: Fraud rate."). These two rules apply only when all of these conditions are true:
+
+- The question starts a new report. For a follow-up, the router stops the question as before, because the loop does not run.
+- The question names a metric. "Why is customer satisfaction falling?" names no metric of the model, so the doubt stops it.
+- The question does not ask about the future. The words "will", "next year", "next quarter", "next month", "next week", "forecast", "predict", and "projected" stop the rules.
+- For two measures: the decision model is not sure of the other measure. If it is sure, the person selects the measure.
+
+A refusal from the router itself stays.
+
+Each step is one model call with a JSON schema. The model selects one action:
+
+| Action | What code does | What the model reads next |
+|---|---|---|
+| `query` | Runs one certified query | Up to 24 rows with formatted values (of a longer result, the first 4 and the last 20), the row count, and the period. A query with no rows under its filters gives "No rows match". |
+| `find_values` | Finds the values of a dimension near a text (the value index) | Up to 5 values, or "no match" |
+| `code` | Runs a short TypeScript program in the Deno sandbox. The program can call `metrics_query` and `find_values` several times. | The result of each query in the program |
+| `finish` | Ends the loop. `keep` names the query steps for the report, and `lead` names the step that answers the question. Code always keeps the lead step. | Nothing |
+
+The loop has these limits:
+
+- 6 model steps, 8 queries, and 4 sections. The routed query (`a0`) and the findings of the driver scan (`c1` to `c3`) count in the 8 queries.
+- The driver scan runs at most 48 queries of its own. These do not count in the 8 queries, because they do not show in the report.
+- The cost of the question: when the turn costs more than `LR_AGENT_MAX_COST` (default $0.02), the loop stops.
+- A repeated query does not run. The model reads "Already run as step a0", and the step counts.
+- A query that does not compile or finds no rows is a result for the model, not an error.
+
+### Driver scan
+
+For a cause question, code runs a driver scan after step `a0`. The scan uses DuckDB on the results of certified queries. It does not call a model.
+
+1. Change window. Code gets the metric of `a0` by month (by quarter if `a0` uses quarters), to the end of the period of the question. If the question has a start date, the series also has a period of the same length before the start, but at least 6 periods. The change must start in the period of the question. For example, "the second half of 2025" gives a series from January to December 2025, and the change starts between July and December. "August 2025" gives a series from February to August 2025. If the question has no start date, the series starts at the start of the data, and the change starts in the latest half of the series. Code finds the largest level shift or the largest spike in one period. Code compares a sum or a count of daily events per day, because a short month has fewer orders. Code compares a count of monthly rows (employee-months) per period. For daily events, a last period with only some of its days is not used. Monthly rows have one day in each month, so their last month is complete. A last quarter with only some of its months is not used.
+2. Breakdown. For each dimension with 12 values or fewer, code divides the change into one part for each member. The parts add up to the change. If the part of a member is larger than its share of the base by 25 points or more, the member is a driver. Code then filters to the driver and does the breakdown one more time. A dimension that only sorts the events (each member's attrition rate is 0% or 100%, such as the leave reason) gets the breakdown of the event count (leavers). This breakdown is a separate finding: it does not replace the driver of the base. Code does not divide a distinct count (stores, cards), because one store can be in two members, and the parts do not add up to the change.
+3. Related metrics. Code compares the two windows for each related metric. A related metric must move by 15% or more, and not only together with the metric of `a0`. For a rate, the related metrics are the other rates and averages on the same dataset. For a sum or a count, they also include the other sums and counts, for example new hires and leavers for the headcount.
+
+A question with no period can ask about a gap. For it, code first compares the member that the filters fix with the other members, for each related rate or average. An example is the discount rate of Outlet stores against the other store formats. Code does not compare a sum or a count, because it only shows the size of the member. Without a fixed member, or with no gap of 15% or more, code looks for a change.
+
+Each finding (at most 3) is a step `c1`, `c2`, `c3` that already ran. The model reads it with a note, for example: "Job level = Junior gives 100% of the change of Attrition rate with 33% of the base: 1.03% before 2025-04-01, 3.13% from 2025-04-01." If the model keeps no finding, code keeps the first one. If the model keeps 4 steps, the finding replaces the last kept step that is not the lead. The findings come in this order: the driver of the base, the breakdown of the events, the related metric, and the driver inside the first driver.
+
+If the router's query for a cause question has more than one dimension, step `a0` uses no dimension. The scan and the model break the change down.
+
+If the loop stops with no `finish`, code keeps each query step with rows, at most 4, and the first step is the lead. Code skips a step that differs from a kept step only in its dates. If no step has rows, or the model gives invalid output two times in a row, Folio answers the routed query as before.
+
+The model writes no report text. Each kept query becomes a section with claims and code checks. Only the lead section has a writer and a judge. Code writes each supporting section from its top claims. For a driver finding, code writes the claims about the driver first. The heading of a section that code writes names the values that the filters fix, for example "Return rate by Region and month for Apparel". Folio writes the supporting sections first and the lead section last, and then shows the lead section first. The report keeps the assumptions of the routed question. If a frontier model is set and every draft of the lead section fails, the loop gives no report: the ladder answers the routed query and asks the frontier model, as without the loop.
+
+The writer of the lead section sees the claims of the other sections with their tokens, and it can cite them. Code checks each cited number. Only the judge checks a sentence that links two sections, such as "the margin fell in the quarter that the discount rate rose". When a judge model is set, the judge reads the words of the lead section. The Evidence view then shows the wording as "Probable, not proven". If the lead section has only connecting words between its numbers, the view shows "Only connecting words".
+
+The progress panel shows all loop steps in the stage "Get the numbers". The control rail shows the rung "agent loop". With the loop on, the answer cache key includes `agent-3`.
 
 ## Claims and evidence
 

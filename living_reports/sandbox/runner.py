@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from living_reports.engine import Query
 from living_reports.metrics.runner import Fact, Result
-from living_reports.sandbox.gateway import HANDLERS, SandboxContext, dispatch
+from living_reports.sandbox.gateway import SandboxContext, dispatch
 
 PRELUDE = Path(__file__).parent / "prelude.ts"
 MAX_OUTPUT = 64_000
@@ -105,7 +105,7 @@ def run_code(code: str, ctx: SandboxContext, timeout_s: int = 10, memory_mb: int
 
         threading.Thread(target=watch, daemon=True).start()
         process.stdin.write(
-            json.dumps({"code": code, "tools": sorted(HANDLERS), "nonce": nonce}) + "\n"
+            json.dumps({"code": code, "tools": ctx.tool_names, "nonce": nonce}) + "\n"
         )
         process.stdin.flush()
         size = 0

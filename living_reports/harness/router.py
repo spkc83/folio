@@ -1,4 +1,5 @@
 """Find the objective of a question and map it to a metric query."""
+import re
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -23,6 +24,7 @@ from living_reports.harness.reconcile import (
     metric_options,
     option_label,
 )
+from living_reports.harness.values import checked_values, exact_matches, value_index
 from living_reports.metrics.runner import run_query
 from living_reports.semantic.model import SemanticModel, Vocabulary
 from living_reports.semantic.projections import vocabulary_of
@@ -140,6 +142,31 @@ class _Draft(BaseModel):
     assumptions: list[str] = []
     out_of_scope: str | None = None
     multi_step: bool = False
+
+
+# A cause question. Not "drives": "Which channel drives the most revenue?" is one query.
+CAUSE = re.compile(
+    r"\b(why|drove|driving|driven|drivers?|caus(?:e|es|ed|ing)|behind|reasons?|explain(?:s|ed)?)\b",
+    re.IGNORECASE)
+
+# A question about the future: the data holds the past only, so the loop cannot search it.
+FUTURE = re.compile(
+    r"\b(will|next (?:year|quarter|month|week)|forecasts?|predict(?:s|ed|ion)?|projected|projections?)\b",
+    re.IGNORECASE)
+
+
+def asks_cause(question: str, model: SemanticModel | None = None) -> bool:
+    """True when the question has a cause word outside the names of the model.
+
+    "Show leavers by leave reason." names the dimension "Leave reason": it asks for a breakdown,
+    not a cause. Each metric and dimension label and synonym is removed before the match."""
+    text = question
+    if model is not None:
+        vocabulary = vocabulary_of(model)
+        names = [n for t in (*vocabulary.metrics, *vocabulary.dimensions) for n in (t.label, *t.synonyms)]
+        for name in sorted({n for n in names if n}, key=len, reverse=True):
+            text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
+    return bool(CAUSE.search(text))
 
 
 class RoutedQuestion(BaseModel):
@@ -357,6 +384,13 @@ def _route_schema(vocabulary: Vocabulary, tier: Tier = "small") -> dict:
     return _limit_query(inline_refs(schema), vocabulary, tier)
 
 
+def _confident_metric(answers, settings) -> str | None:
+    """The decision model's metric when it is confident of it, else ``None``."""
+    m = (answers or {}).get("metric")
+    ranked = m.top(1) if m is not None else []
+    return ranked[0][0] if ranked and ranked[0][1] >= settings.decide_confident else None
+
+
 def route(
     question: str,
     store: Store,
@@ -364,7 +398,10 @@ def route(
     turn_id: str,
     tier: Tier = "small",
     known_at: datetime | None = None,
+    new_report: bool = False,
 ) -> RoutedQuestion:
+    """The query for ``question``, or a clarify, or a refusal. ``new_report`` is True when the
+    answer starts a new report with no selection: only then can the agent loop run."""
     progress.step(turn_id, "read")
     model = store.graph.model(known_at=known_at)
     vocabulary = vocabulary_of(model)
@@ -372,6 +409,10 @@ def route(
     names = wire_names(vocabulary)
     values = {member: _value_list(member, source_id, model) for member in names.values()}
     found = find(question, {m: v for m, v in values.items() if v}, first, last)
+    # A large dimension has no value list in the prompt: the index finds the values it names.
+    index = value_index(list(names.values()), source_id, model)
+    for member, named in exact_matches(question, index, {m for m, v in values.items() if not v}).items():
+        found.values.setdefault(member, named)
     settings = get_settings()
     # The decision model second-guesses the first rung only. A higher rung is the second opinion.
     answers = None
@@ -383,7 +424,8 @@ def route(
     if settings.route_mode == "decision":
         decided = decided_query(question, answers, vocabulary, found, settings)
         if decided is not None and (routed := _decided(decided, answers, found, vocabulary, model,
-                                                       source_id, store, first, last, question)):
+                                                       source_id, store, first, last, question,
+                                                       index, turn_id)):
             return routed
     prompt = _INSTRUCTIONS.format(
         first=first,
@@ -411,10 +453,18 @@ def route(
             out_of_scope=reason,
             doubt=doubt_refusal(answers, settings),
         )
+    # With the agent loop on, a cause question in a new report goes to the loop: it searches the
+    # data for the cause, so a doubt of the decision model or a choice between two measures of
+    # the same thing does not stop it. The first option is used and named as an assumption.
+    # This needs a question that names a metric and asks about the past: else the doubt is the
+    # relevance check ("Why is customer satisfaction falling?" names no metric of the model).
+    named = mentions_metric(question, vocabulary.metrics)
+    loop_cause = (new_report and settings.agent_loop and named and not FUTURE.search(question)
+                  and asks_cause(question, model))
     try:
         if draft.clarify and len(draft.clarify.options) > 1:
             options = draft.clarify.options
-            if _options_differ(options, source_id, store):
+            if _options_differ(options, source_id, store) and not loop_cause:
                 return RoutedQuestion(
                     objective=draft.objective, clarify=_safe_clarify(draft.clarify)
                 )
@@ -431,17 +481,25 @@ def route(
         return RoutedQuestion(
             objective=draft.objective, out_of_scope=error.reason, detail=error.detail
         )
-    if doubt := doubt_answer(answers, settings):
+    if (doubt := doubt_answer(answers, settings)) and not loop_cause:
         return RoutedQuestion(objective=draft.objective, out_of_scope=NOT_ANSWERABLE, doubt=doubt)
     query, filled = _filled(draft.query, found, vocabulary, model, question)
+    query, read, choices = checked_values(query, index, question, model, turn_id)
+    if choices:
+        return RoutedQuestion(objective=draft.objective, clarify=_value_clarify(choices))
+    filled = [*filled, *read]
     options = [
         ClarifyOption(label=option_label(o, vocabulary), query=o)
-        for o in metric_options(query, answers, settings, mentions_metric(question, vocabulary.metrics))
+        for o in metric_options(query, answers, settings, named)
         if _runs(o, model)
     ]
     if len(options) > 1 and _options_differ(options, source_id, store):
-        clarify = Clarify(question=CLARIFY, options=options)
-        return RoutedQuestion(objective=draft.objective, clarify=_safe_clarify(clarify))
+        # A confident decision model that reads another metric is a disagreement, not a choice
+        # between two measures: the person chooses.
+        if not loop_cause or options[1].query.metrics[0] == _confident_metric(answers, settings):
+            clarify = Clarify(question=CLARIFY, options=options)
+            return RoutedQuestion(objective=draft.objective, clarify=_safe_clarify(clarify))
+        query, filled = options[0].query, [*filled, f"Used: {options[0].label}."]
     query, notes = _inside_data(query, first, last)
     return RoutedQuestion(
         objective=draft.objective,
@@ -453,11 +511,16 @@ def route(
 
 def _decided(query: Query, answers, found: Found, vocabulary: Vocabulary, model: SemanticModel,
              source_id: str, store: Store, first: date, last: date,
-             question: str = "") -> RoutedQuestion | None:
+             question: str = "", index=None, turn_id: str = "") -> RoutedQuestion | None:
     """The decision query with what the question names, or ``None`` when it does not compile."""
     query, filled = fill(query, found, vocabulary, question)
     if not _runs(query, model):
         return None
+    if index is not None:
+        query, read, choices = checked_values(query, index, question, model, turn_id)
+        if choices:
+            return RoutedQuestion(objective="status", clarify=_value_clarify(choices), route="decision")
+        filled = [*filled, *read]
     options = [
         ClarifyOption(label=option_label(o, vocabulary), query=o)
         for o in metric_options(query, answers, get_settings())
@@ -469,6 +532,15 @@ def _decided(query: Query, answers, found: Found, vocabulary: Vocabulary, model:
     query, notes = _inside_data(query, first, last)
     return RoutedQuestion(objective="status", query=query,
                           assumptions=_assumptions([*filled, *notes], query), route="decision")
+
+
+VALUE_CLARIFY = "Which value do you mean?"
+
+
+def _value_clarify(choices: list[tuple[str, Query]]) -> Clarify:
+    """A clarify with one option for each near value of a filter."""
+    options = [ClarifyOption(label=value, query=query) for value, query in choices]
+    return _safe_clarify(Clarify(question=VALUE_CLARIFY, options=options))
 
 
 def _runs(query: Query, model: SemanticModel) -> bool:

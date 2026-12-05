@@ -31,6 +31,7 @@ STAGES: list[tuple[str, str]] = [
 _STAGE_OF = {
     "read": "understand", "decide": "understand", "route": "understand",
     "cache": "numbers", "query": "numbers", "brief": "numbers", "sql": "numbers", "code": "numbers",
+    "agent": "numbers",
     "write": "write", "check": "write", "escalate": "write",
     "save": "save",
 }

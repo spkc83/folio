@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     decide_unsure: float = 0.75
     decide_answerable_floor: float = 0.3
     judge_floor: float = 0.5
+    # The decision model's pick of a filter value from a shortlist of near values: a lower
+    # probability counts as "none of these", and the question gets a clarify.
+    value_pick_min: float = 0.5
     # Writer attempts before the code-only text: each attempt runs the code checks and the rubric.
     narrate_attempts: int = 3
     # Order the follow-up chips with the decision model. Off: the insight eval found the 4B
@@ -64,6 +67,10 @@ class Settings(BaseSettings):
     rank_follow_ups: bool = False
     # The decision model that ranks the chips. Default: LR_DECIDE_MODEL.
     rank_model: str | None = None
+    # The agent loop for "why" and multi-step questions (harness/agent.py), and its cost cap
+    # per question in US dollars.
+    agent_loop: bool = False
+    agent_max_cost: float = 0.02
     demo_mode: bool = True
     public_url: str = "http://localhost:3100"
     export_template: Path = Path("living_reports/web/dist-export/export.html")

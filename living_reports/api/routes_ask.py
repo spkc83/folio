@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from living_reports.api.deps import Stores, stores
 from living_reports.harness import progress
-from living_reports.harness.builder import AskContext, AskResult, answer, explore
-from living_reports.harness.ladder import run_ladder
+from living_reports.harness.builder import AskContext, AskResult, explore
+from living_reports.harness.ladder import answer_chosen, run_ladder
 from living_reports.harness.selection import Selection
 from living_reports.reports.certified import answer_certified, get_certified
 from living_reports.spec.models import Objective
@@ -69,7 +69,7 @@ def ask(body: AskRequest, s: Stores = Depends(stores)) -> AskResult:
                 raise HTTPException(status_code=404, detail="No such certified question")
             return answer_certified(cq, ctx)
         if body.choice is not None:
-            return answer(
+            return answer_chosen(
                 body.question, body.report_id, ctx, body.choice, body.objective, selection=body.selection
             )
         return run_ladder(body.question, body.report_id, ctx, body.selection).answer

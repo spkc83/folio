@@ -176,6 +176,8 @@ class AskContext:
     draft_texts: list[str] = field(default_factory=list)
     # Who built each query of this turn: "decision" (the decision model and code) or "model".
     routes: list[str] = field(default_factory=list)
+    # The agent loop data of this turn, for the evals (``agent.run_agent``).
+    agent: dict[str, Any] = field(default_factory=dict)
 
 
 class AskResult(BaseModel):
@@ -532,8 +534,12 @@ def _row_count(query: Query, model: SemanticModel, ctx: AskContext) -> tuple[int
     return int(rows), noun
 
 
-def _context(report: StoredReport | None, skip: str | None = None) -> list[str]:
-    """One line for each earlier section: its heading and the claims its text cites."""
+def _context(report: StoredReport | None, skip: str | None = None, ids: bool = False) -> list[str]:
+    """One line for each earlier section: its heading and the claims its text cites.
+
+    ``ids=True`` (the lead section of the agent loop) also names each claim's token, so that the
+    writer can cite a claim of another section: "Discount rate by quarter: {claim:q1.change...}
+    (Discount rate rose ...)"."""
     if report is None:
         return []
     lines = []
@@ -541,8 +547,9 @@ def _context(report: StoredReport | None, skip: str | None = None) -> list[str]:
         if section.id == skip:
             continue
         cited = [c for b in section.blocks if isinstance(b, Prose) for _, c in ANY_CLAIM.findall(b.text)]
-        cited = [c for c in dict.fromkeys(cited) if c in report.spec.claims][:2]
-        said = "; ".join(readable(report.spec.claims[c].text, report.facts) for c in cited)
+        cited = [c for c in dict.fromkeys(cited) if c in report.spec.claims][:3 if ids else 2]
+        texts = [readable(report.spec.claims[c].text, report.facts) for c in cited]
+        said = "; ".join(f"{{claim:{c}}} ({t})" for c, t in zip(cited, texts)) if ids else "; ".join(texts)
         lines.append(f"{section.heading}: {said}" if said else section.heading)
     return lines
 
@@ -558,10 +565,12 @@ def prepare_section(
     report: StoredReport | None = None,
     rows: tuple[int, str] | None = None,
     focus: list[str] | tuple[str, ...] = (),
+    cite_earlier: bool = False,
 ) -> SectionData:
     """Prove the section's candidate claims and build the data brief for the writer.
 
-    ``focus``: the members that the writer proposed for this section (``Section.focus``)."""
+    ``focus``: the members that the writer proposed for this section (``Section.focus``).
+    ``cite_earlier``: the brief names the tokens of the other sections' claims (agent loop)."""
     main = results[ref]
     claims = claims_for(query, ref, results, facts, question, focus=focus)
     rows = rows if rows is not None else _row_count(query, model, ctx)
@@ -571,7 +580,7 @@ def prepare_section(
     for claim in claims.claims:
         claim.evidence.counted = counted
     brief = build_brief(question, query, ref, results, claims, facts, counted,
-                        _context(report, skip=f"s{ref[1:]}"))
+                        _context(report, skip=f"s{ref[1:]}", ids=cite_earlier))
     return SectionData(claims, brief)
 
 
@@ -883,14 +892,23 @@ def _with_lead_claims(paragraphs: list[str], data: SectionData) -> list[str]:
     return [f"{lead} {paragraphs[0]}", *paragraphs[1:]]
 
 
-def code_words(query: Query, main: Result, data: SectionData) -> _Narration:
-    """The code-only text: a heading from the query and the top claims, one per sentence."""
+def code_words(query: Query, main: Result, data: SectionData, prefer: tuple[str, ...] = ()) -> _Narration:
+    """The code-only text: a heading from the query and the top claims, one per sentence.
+
+    The heading names the values that the filters fix ("Return rate by Region and month for
+    Apparel"), so that it does not read as the whole data."""
     label = ", ".join(m["label"] for m in main.metric_meta.values())
     by = [main.labels.get(d, d) for d in query.dimensions]
     if query.is_time_series:
         by.append(query.time.grain)
     heading = f"{label} by {' and '.join(by)}" if by else label
-    top = data.claims.claims[:CODE_CLAIMS]
+    fixed = segment_of(query)
+    if fixed:
+        heading += " for " + ", ".join(value_label(m, v) for m, v in fixed.items())
+    claims = data.claims.claims
+    if prefer:  # the members that the section is about (a driver of a change): their claims first
+        claims = sorted(claims, key=lambda c: not any(v in prefer for v in c.segment.values()))
+    top = claims[:CODE_CLAIMS]
     # A named segment can fill the top with its own ranks: keep the breakdown's leader too.
     leader = next((c for c in data.claims.claims if c.id.startswith(f"{c.query_ref}.extreme.max.")), None)
     if leader is not None and leader not in top:
@@ -988,20 +1006,51 @@ def _answer(
     rows = _row_count(query, model, ctx)
     if rows[0] == 0:
         return _finish(ctx, kind="out_of_scope", message=_no_rows_message(query, model))
+    report = build_section(question, query, goal, assumptions, existing, ctx, rows, code_fallback)
+    if isinstance(report, AskResult):
+        return report
+    progress.step(ctx.turn_id, "save")
+    saved = save_report(report, ctx)
+    return _finish(ctx, kind="report", report_id=saved.id, view=VIEW_FOR_OBJECTIVE[goal])
 
+
+def build_section(
+    question: str,
+    query: Query,
+    goal: Objective,
+    assumptions: list[Assumption],
+    existing: StoredReport | None,
+    ctx: AskContext,
+    rows: tuple[int, str] | None = None,
+    code_fallback: bool = True,
+    lead: bool = False,
+    narrate: bool = True,
+    focus: tuple[str, ...] = (),
+) -> "StoredReport | AskResult":
+    """One new section for ``query``, written and checked, in a report that is not saved.
+
+    With ``existing``, the section is added to that report. ``lead=True`` puts the section
+    first and gives the report its title, kicker, objective and assumptions: the agent loop
+    writes the supporting sections first, so that the lead section's writer can cite their
+    claims. ``narrate=False`` gives a section that code writes from its top claims, with no
+    writer call: the agent loop uses it for the supporting sections. ``focus`` names members
+    that the section is about: code proves their claims, and code-written text cites them
+    first. A failed answer is an ``AskResult``."""
+    model = ctx.store.graph.model()
     number = _next_number(existing)
     ref = f"q{number}"
     results, facts = run_section(query, ref, ctx)
     blocks = section_blocks(query, ref, results, facts)
     progress.step(ctx.turn_id, "brief")
-    data = prepare_section(question, query, ref, results, facts, model, ctx, existing, rows)
+    data = prepare_section(question, query, ref, results, facts, model, ctx, existing, rows,
+                           focus=focus, cite_earlier=lead)
     all_facts = {**(existing.facts if existing else {}), **data.claims.facts(facts)}
     all_queries = {**(existing.queries if existing else {}), **results}
     all_claims = {**(existing.spec.claims if existing else {}), **data.by_id}
     sid = f"s{number}"
     follow = follow_ups(question, query, data.claims.claims, all_facts, model, ctx.turn_id)
 
-    def build(words: _Narration, narration: Literal["model", "code"]):
+    def build(words: _Narration, narration: Literal["model", "code"], failed: bool = True):
         body = [*(Prose(text=p) for p in words.paragraphs), *blocks,
                 *series_blocks([*words.paragraphs, *(f'{{claim:{b}}}' for b in words.action_basis)], data.by_id,
                               drawn_facts(results.get(ref), ref), all_facts)]
@@ -1009,9 +1058,15 @@ def _answer(
             body.append(Action(text=words.action, basis=words.action_basis))
         section = Section(id=sid, heading=words.heading, intent=question, blocks=body,
                           narration=narration, follow_ups=follow, focus=list(data.focus),
-                          review=Review(wording="code", omissions="none", reason=draft_reason(ctx))
+                          review=Review(wording="code", omissions="none",
+                                        reason=draft_reason(ctx) if failed else None)
                           if narration == "code" else None)
-        if existing:
+        if existing and lead:
+            spec = existing.spec.model_copy(update={
+                "sections": [section, *existing.spec.sections], "claims": all_claims,
+                "title": words.title, "kicker": _kicker(query, results, ref), "objective": goal,
+                "assumptions": assumptions})
+        elif existing:
             spec = existing.spec.model_copy(
                 update={"sections": [*existing.spec.sections, section], "claims": all_claims})
         else:
@@ -1023,12 +1078,12 @@ def _answer(
                 sections=[section],
                 claims=all_claims,
             )
-        guard = {sid} if existing else {sid, "title"}
+        guard = {sid} if existing and not lead else {sid, "title"}
         return spec, all_facts, all_queries, guard
 
     def refocus(labels: list[str]) -> SectionData:
         return prepare_section(question, query, ref, results, facts, model, ctx, existing, rows,
-                               focus=labels)
+                               focus=labels, cite_earlier=lead)
 
     def compare_across(pairs: list[_Cross]) -> list:
         """The cross-section claims that pass the rules (same metric, same period)."""
@@ -1048,8 +1103,13 @@ def _answer(
         return out
 
     narrated = _narrate(question, assumptions, data, all_facts, all_claims, ctx, build, refocus,
-                        compare_across)
-    if narrated is not None:
+                        compare_across) if narrate else None
+    if not narrate:
+        # A supporting section: code writes it by design, so no draft failed.
+        spec, *_ = build(code_words(query, results[ref], data, focus), "code", failed=False)
+        if validate_spec(spec, all_facts, all_queries) or not data.claims.claims:
+            return _finish(ctx, kind="failed", message=INVALID)
+    elif narrated is not None:
         _, spec = narrated
     elif not code_fallback:
         return _finish(ctx, kind="failed", message=INVALID)
@@ -1061,30 +1121,21 @@ def _answer(
     defs = dict(existing.query_defs) if existing else {}
     defs[ref] = query.model_dump(mode="json", exclude_none=True)
     if existing:
-        report = existing.model_copy(
-            update={
-                "spec": spec,
-                "facts": all_facts,
-                "queries": all_queries,
-                "query_defs": defs,
-                "contributors": sorted({*existing.contributors, ctx.user}),
-            }
-        )
-    else:
-        report = StoredReport(
-            author=ctx.user,
-            tier="team",
-            source_id=ctx.source_id,
-            view=VIEW_FOR_OBJECTIVE[goal],
-            spec=spec,
-            facts=all_facts,
-            queries=all_queries,
-            query_defs=defs,
-            contributors=[ctx.user],
-        )
-    progress.step(ctx.turn_id, "save")
-    saved = save_report(report, ctx)
-    return _finish(ctx, kind="report", report_id=saved.id, view=VIEW_FOR_OBJECTIVE[goal])
+        update = {"spec": spec, "facts": all_facts, "queries": all_queries, "query_defs": defs,
+                  "contributors": sorted({*existing.contributors, ctx.user})}
+        return existing.model_copy(
+            update=update | ({"view": VIEW_FOR_OBJECTIVE[goal]} if lead else {}))
+    return StoredReport(
+        author=ctx.user,
+        tier="team",
+        source_id=ctx.source_id,
+        view=VIEW_FOR_OBJECTIVE[goal],
+        spec=spec,
+        facts=all_facts,
+        queries=all_queries,
+        query_defs=defs,
+        contributors=[ctx.user],
+    )
 
 
 def _next_number(existing: StoredReport | None) -> int:

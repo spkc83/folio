@@ -468,7 +468,7 @@ The harness uses the cheapest step that can give a correct answer.
 1. Reuse a cached result or an existing definition, with no LLM call.
 2. Route the question with a decision model when it is a plain choice of metric, breakdown, and grain. Code adds the values, the period, and the count that the question names. Code sets no grain when the question has no time word. The question must name its metric, because a choice over the metrics always selects one. Each id comes from the semantic model, so the route cannot name a field that does not exist.
 3. Fill a validated specification with the first-rung language model (`LR_SMALL_MODEL`) when the decision is not confident, or when the question needs an exclusion, a threshold, two metrics, or rows. If the question names no metric, the router's metric is a guess. Folio then asks the person to select the router's metric or the most probable other metric of the decision model.
-4. Use code mode for multi-step work.
+4. Use the agent loop for "why" and multi-step questions (`LR_AGENT_LOOP`). The model runs a query, reads the result, and selects the next query. It writes no report text: each kept query becomes a checked section. For a cause question, a driver scan in code (`harness/drivers.py`) first splits the change by each small dimension and compares the related metrics, and shows its findings as steps. Code writes the supporting sections; only the lead section has a writer. A loop that fails gives the routed answer. The one-shot code mode stays as the multi-step path when the loop is off.
 5. Escalate to a frontier model only when validation fails or the decision model doubts the route.
 
 The main measure is cost per correct answer. Build a test set of questions with expected values from DuckDB. Run the test set for each model tier. Small-model support is a hypothesis until these tests pass.
@@ -488,6 +488,8 @@ Run generated code with these limits:
 - Send tool calls over stdin and stdout to a gateway in the host process.
 - Set limits for memory, CPU time, and wall time at the operating system level.
 - Add a container or a microVM before any shared deployment.
+
+In the agent loop, a `code` step uses the same sandbox with two tools that only read data: `metrics_query` and `find_values`. One step can then run several queries in one model call.
 
 The sandbox only coordinates work. DuckDB does the data computation, so the design keeps the rule that all compute is vectorized. Row data stays out of the model context.
 

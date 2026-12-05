@@ -271,5 +271,8 @@ def prompt_text(brief: DataBrief) -> str:
         *(_claim_line(c) for c in brief.claims),
     ]
     if brief.context:
-        lines += ["", "Earlier sections:", *(f"- {line}" for line in brief.context)]
+        # The agent loop's lead section names the other sections' claim tokens: it may cite them.
+        cite = any("{claim:" in line for line in brief.context)
+        head = "Other sections (you may cite their claims by token):" if cite else "Earlier sections:"
+        lines += ["", head, *(f"- {line}" for line in brief.context)]
     return "\n".join(lines)

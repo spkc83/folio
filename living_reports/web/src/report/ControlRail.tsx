@@ -10,7 +10,7 @@ const TIER_LABEL = { exploratory: "Exploratory", team: "Team report", business_c
 const ROLE_LABEL: Record<string, string> = { owner: "Owner", compliance: "Compliance" };
 
 const RUNG_LABEL: Record<string, string> = {
-  cache: "from cache", certified: "certified question", small_spec: "small model", code_mode: "code mode", frontier: "frontier model",
+  cache: "from cache", certified: "certified question", small_spec: "small model", agent: "agent loop", code_mode: "code mode", frontier: "frontier model",
 };
 
 type Props = { reportId: string; edition: number | null; tier: keyof typeof TIER_LABEL; cost?: Cost; demo?: boolean };

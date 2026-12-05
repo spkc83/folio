@@ -5,6 +5,11 @@ rule reads the claim's kind, segment, and metric, and a direction that code comp
 claim's facts. It never reads the claim's words.
 
 Run: python -m living_reports.evals.insights --arm writer --runs 3 --out insights.json
+
+The agent loop eval (``--set why``) reads ``why_<demo>.yaml``: a story's ``any_of`` rules match
+the cause and its ``effect`` rules match the effect that the question names. It asks through the
+ladder, as the app does, so ``LR_AGENT_LOOP`` picks the arm
+(docs/living-reports-evals/agent-loop-eval-preregistration.md).
 """
 import argparse
 import json
@@ -111,6 +116,106 @@ def surfaced(story: Story, claims: list[Claim], facts: dict[str, Fact]) -> bool:
     return story.expressible and any(matches(r, c, facts) for r in story.any_of for c in claims)
 
 
+def matched_segments(rules: list[StoryRule], claims: list[Claim], facts: dict[str, Fact]) -> list[str]:
+    """The segments of the claims that match ``rules``, such as "transactions.channel=Contactless".
+    Names the cause that an answer cites when a story has two."""
+    out = []
+    for c in claims:
+        for r in rules:
+            if matches(r, c, facts):
+                out.append(",".join(f"{k}={v}" for k, v in sorted(r.segment.items())) or r.metric)
+    return sorted(set(out))
+
+
+def cited_fact_ids(report) -> set[str]:
+    """The facts that the report text cites: value tokens and the facts of cited claims."""
+    from living_reports.spec.models import Prose
+    from living_reports.spec.validate import TOKEN
+
+    ids = {f for s in report.spec.sections for b in s.blocks if isinstance(b, Prose)
+           for f in TOKEN.findall(b.text)}
+    cited, _ = report_claims(report)
+    return ids | {f for c in cited for f in c.facts}
+
+
+REL = 1e-9  # a parallel sum adds in another order on each run: the last digits can differ
+
+
+def same_rows(a: list[list[Any]], b: list[list[Any]]) -> bool:
+    """The same rows, with numbers equal to ``REL`` (relative). Each column is one comparison."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    if len(a) != len(b) or (a and len(a[0]) != len(b[0])):
+        return False
+    for x, y in zip(zip(*a), zip(*b)):
+        if all(v is None or (isinstance(v, int | float) and not isinstance(v, bool)) for v in (*x, *y)):
+            xs, ys = pa.array(x, pa.float64()), pa.array(y, pa.float64())
+            if pc.any(pc.not_equal(pc.is_null(xs), pc.is_null(ys))).as_py():
+                return False
+            gap = pc.abs(pc.subtract(xs, ys))
+            room = pc.multiply(pc.max_element_wise(pc.abs(ys), 1.0), REL)
+            if pc.any(pc.greater(gap, room)).as_py():
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+def traced_errors(report, store) -> dict[str, int]:
+    """Each fact that the report text cites, traced again from the source.
+
+    1. Code runs the SQL of every stored query of the report again (no cache) and compares the
+       rows. A query that gives other rows now makes each cited fact of its section an error.
+    2. Code makes the section's facts again from its query, through the same path as the report
+       (``run_section`` and ``claims_for``): the row facts and the facts that code computes from
+       them (rollups, changes, shares, targets). Each cited fact must have the same value.
+
+    ``errors``: a cited fact that is missing, comes from a changed query, or has another value.
+    ``checked``: the cited facts made again and equal. ``untraced``: cited facts that the section
+    path does not make again (for example a comparison across two sections); the results record
+    gives this count."""
+    from living_reports.engine import Query
+    from living_reports.harness.builder import AskContext, run_section
+    from living_reports.harness.claims import claims_for
+    from living_reports.sources.arrow import normalize, rows_of
+    from living_reports.sources.registry import source_for
+
+    def group(ref: str) -> str:  # q1_rollup, q1_total -> q1
+        return ref.split(".", 1)[0].split("_", 1)[0]
+
+    out = {"errors": 0, "checked": 0, "untraced": 0}
+    changed = set()
+    for ref, result in report.queries.items():
+        rows = rows_of(normalize(source_for(result.source_id).run(result.sql, result.params)))
+        if not same_rows(rows, result.rows):
+            changed.add(group(ref))
+    ctx = AskContext(store=store, reports=None, source_id=report.source_id)
+    fresh: dict[str, Any] = {}
+    for section in report.spec.sections:
+        ref = f"q{section.id[1:]}"
+        if ref not in report.query_defs:
+            continue
+        query = Query.model_validate(report.query_defs[ref])
+        results, facts = run_section(query, ref, ctx)
+        claims = claims_for(query, ref, results, facts, section.intent, focus=section.focus)
+        fresh |= {fid: f.value for fid, f in claims.facts(facts).items()}
+    for fid in sorted(cited_fact_ids(report)):
+        fact = report.facts.get(fid)
+        if fact is None or group(fid) in changed:
+            out["errors"] += 1
+        elif fid not in fresh:
+            out["untraced"] += 1
+        else:
+            new = fresh[fid]
+            same = new == fact.value or (
+                isinstance(new, int | float) and isinstance(fact.value, int | float)
+                and abs(new - fact.value) <= REL * max(1.0, abs(fact.value)))
+            out["checked"] += same
+            out["errors"] += not same
+    return out
+
+
 # --- the run ------------------------------------------------------------------------------
 
 
@@ -208,6 +313,97 @@ def run(arm: str, runs: int, demo_file: Path, limit: int | None = None,
     return {"arm": arm, "follow": follow, "answer_clarify": answer_clarify, "runs": runs, "usd": usd, "summary": summary(rows), "rows": rows}
 
 
+def why_row(story: Story, report, store=None) -> dict[str, Any]:
+    """The scores of one "why" answer: the cause and the effect, cited and listed."""
+    if report is None:
+        return {"cause_cited": False, "cause_listed": False, "effect_cited": False, "causes": [],
+                "traced": {"errors": 0, "checked": 0, "untraced": 0}, "code_sections": 0}
+    cited, listed = report_claims(report)
+    facts = report.facts
+    return {
+        "cause_cited": surfaced(story, cited, facts),
+        "cause_listed": surfaced(story, listed, facts),
+        "effect_cited": any(matches(r, c, facts) for r in story.effect for c in cited),
+        "causes": matched_segments(story.any_of, cited, facts),
+        "traced": traced_errors(report, store),
+        "code_sections": sum(s.narration == "code" for s in report.spec.sections),
+    }
+
+
+def why_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Counts by level, the traced-value errors, the cost and time, and the loop data."""
+    out: dict[str, Any] = {}
+    for level in ("direct", "topic", "all"):
+        mine = [r for r in rows if level in (r["level"], "all")]
+        out[level] = {"answers": len(mine), **{k: sum(r[k] for r in mine)
+                                               for k in ("cause_cited", "cause_listed", "effect_cited")}}
+    usd = [r["usd"] for r in rows]
+    looped = [r["agent"] for r in rows if r["agent"]]
+    out["traced_errors"] = sum(r["traced"]["errors"] for r in rows)
+    out["traced_checked"] = sum(r["traced"]["checked"] for r in rows)
+    out["traced_untraced"] = sum(r["traced"]["untraced"] for r in rows)
+    out["code_sections"] = sum(r["code_sections"] for r in rows)
+    out["sections"] = sum(len(r["sections"]) for r in rows)
+    out["mean_usd"] = None if None in usd or not usd else sum(usd) / len(usd)
+    out["mean_seconds"] = sum(r["seconds"] for r in rows) / len(rows) if rows else None
+    out["loop"] = {
+        "entered": len(looped),
+        "fallback": sum(bool(a.get("fallback")) for a in looped),
+        "steps": sum(a.get("steps", 0) for a in looped),
+        "code_steps": sum(a.get("code_steps", 0) for a in looped),
+        "queries": sum(a.get("queries", 0) for a in looped),
+        "kept": sum(a.get("kept", 0) for a in looped),
+        "stops": {s: sum(a.get("stop") == s for a in looped) for s in ("finish", "steps", "cost", "invalid")},
+    }
+    return out
+
+
+def run_why(runs: int, demo_file: Path, limit: int | None = None) -> dict[str, Any]:  # pragma: no cover - needs data
+    """The agent loop eval: each question through the ladder, as the app asks it.
+
+    The answer cache is emptied before each run, so that no run reads an answer of another."""
+    import time
+
+    from living_reports.config import get_settings
+    from living_reports.demos import get_demo
+    from living_reports.harness import decide
+    from living_reports.harness.builder import AskContext
+    from living_reports.harness.ladder import run_ladder
+    from living_reports.reports.store import ReportStore
+    from living_reports.semantic.demo import DEMO_SOURCE
+    from living_reports.sources.build import build_demo_source
+    from living_reports.store import get_store
+
+    stories, questions = load_insights(demo_file)
+    questions = questions[:limit]
+    store = get_store()
+    get_demo().seed(store.graph)
+    build_demo_source(2)
+    for thread in decide.warm():
+        thread.join()
+    reports = ReportStore(store)
+    rows: list[dict[str, Any]] = []
+    for n in range(runs):
+        store.execute("DELETE FROM answer_cache")
+        for q in questions:
+            ctx = AskContext(store=store, reports=reports, source_id=DEMO_SOURCE)
+            started = time.monotonic()
+            result = run_ladder(q.question, None, ctx)
+            seconds = time.monotonic() - started
+            answer = result.answer
+            report = reports.get(answer.report_id) if answer.report_id else None
+            rows.append({"run": n, "question": q.question, "story": q.story, "level": q.level,
+                         "kind": answer.kind, "rung": result.rung, "usd": answer.cost.usd,
+                         "seconds": round(seconds, 2), "agent": dict(ctx.agent),
+                         "sections": [s.narration for s in report.spec.sections] if report else [],
+                         "headings": [s.heading for s in report.spec.sections] if report else [],
+                         **why_row(stories[q.story], report, store)})
+            print(f"{len(rows)}: {q.story} {q.level} cause={rows[-1]['cause_cited']} "
+                  f"effect={rows[-1]['effect_cited']} {result.rung}", flush=True)
+    arm = "A1" if get_settings().agent_loop else "A0"
+    return {"set": "why", "arm": arm, "runs": runs, "summary": why_summary(rows), "rows": rows}
+
+
 def _chip(report, follow: str, store):  # pragma: no cover - needs data
     from living_reports.engine import Query
     from living_reports.harness.followups import candidates
@@ -236,7 +432,9 @@ def main() -> None:  # pragma: no cover
     from living_reports.demos import get_demo
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arm", choices=["code", "writer"], required=True)
+    parser.add_argument("--set", choices=["insights", "why"], default="insights",
+                        help="why: the agent loop eval (why_<demo>.yaml, through the ladder).")
+    parser.add_argument("--arm", choices=["code", "writer"], default="writer")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int, help="Only the first N questions, for a smoke run.")
@@ -244,6 +442,10 @@ def main() -> None:  # pragma: no cover
     parser.add_argument("--answer-clarify", action="store_true",
                         help="Answer a clarify question with its first option.")
     args = parser.parse_args()
+    if args.set == "why":
+        demo_file = Path(__file__).parent / f"why_{get_demo().name}.yaml"
+        args.out.write_text(json.dumps(run_why(args.runs, demo_file, args.limit), indent=2, default=str))
+        return
     demo_file = Path(__file__).parent / f"insights_{get_demo().name}.yaml"
     args.out.write_text(json.dumps(run(args.arm, args.runs, demo_file, args.limit, args.follow,
                                      args.answer_clarify), indent=2, default=str))

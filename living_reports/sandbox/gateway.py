@@ -1,4 +1,5 @@
 """The host side of the tool channel. Credentials and data connections stay here."""
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,9 +24,30 @@ class SandboxContext:
     queries: list[tuple[Query, Result]] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
     sections: list[dict[str, Any]] = field(default_factory=list)
+    # The tools that the code may call. Empty: every tool (the one-shot code rung).
+    tools: tuple[str, ...] = ()
+    # The most queries that the code may run. None: no limit beyond the run time.
+    max_queries: int | None = None
+    # Wire names (bare field names) -> member ids, as in the router prompt.
+    names: dict[str, str] = field(default_factory=dict)
+    # find_values(member, text) -> values, for the agent loop.
+    find: Callable[[str, str], list[str]] | None = None
+
+    @property
+    def tool_names(self) -> list[str]:
+        return sorted(self.tools or HANDLERS)
 
 
 def _metrics_query(args: dict, ctx: SandboxContext) -> dict[str, Any]:
+    if ctx.max_queries is not None and len(ctx.queries) >= ctx.max_queries:
+        raise ValueError("The query limit is reached.")
+    if ctx.names and isinstance(args, dict):
+        from living_reports.harness.router import _NAMES, _to_members
+        token = _NAMES.set(ctx.names)
+        try:
+            args = _to_members(args)
+        finally:
+            _NAMES.reset(token)
     query = Query.model_validate(args)
     result = run_query(query, ctx.source_id, ctx.store)
     ref = f"q{len(ctx.queries) + 1}"
@@ -58,16 +80,25 @@ def _add_section(args: dict, ctx: SandboxContext) -> dict[str, bool]:
     return {"ok": True}
 
 
+def _find_values(args: dict, ctx: SandboxContext) -> dict[str, Any]:
+    if ctx.find is None:
+        raise ValueError("find_values is not available.")
+    dimension = str(args.get("dimension", ""))
+    member = ctx.names.get(dimension, dimension)
+    return {"values": ctx.find(member, str(args.get("text", "")))}
+
+
 HANDLERS = {
     "metrics_query": _metrics_query,
     "graph_lookup": _graph_lookup,
     "report_add_section": _add_section,
+    "find_values": _find_values,
 }
 
 
 def dispatch(tool: str, args: Any, ctx: SandboxContext) -> dict[str, Any]:
     """Run one tool. Any failure goes back to the generated code as an error message."""
-    handler = HANDLERS.get(tool)
+    handler = HANDLERS.get(tool) if tool in ctx.tool_names else None
     if handler is None:
         return {"error": f"Unknown tool: {tool}"}
     try:

@@ -36,6 +36,18 @@ TOOLS: list[Tool] = [
     ),
 ]
 
+# The tools of a code step in the agent loop: read data only. The section path writes every word.
+FIND_VALUES = Tool(
+    name="find_values",
+    description="Find the exact values of a dimension near a text. Returns at most 5 values.",
+    inputSchema={
+        "type": "object",
+        "properties": {"dimension": {"type": "string"}, "text": {"type": "string"}},
+        "required": ["dimension", "text"],
+    },
+)
+AGENT_TOOLS: list[Tool] = [TOOLS[0], FIND_VALUES]
+
 
 _REF_TYPES = {
     "FilterSpec": "Filter",
