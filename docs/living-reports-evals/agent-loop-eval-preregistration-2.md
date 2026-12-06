@@ -62,3 +62,7 @@ Hypotheses (the same bars as A2, so A3 can be compared with A1 and A2):
 Expected direction, stated before the run: the routing fix can lower the cause count against A2 (33), because fewer doubted questions reach the loop. The record reports the number of refusals and clarify questions in A3 against A2. The window fix can lower the effect and cause counts of hr.w2: in the offline check, the headcount question of hr.w2 gets no scan finding, because the headcount moves less than 3% between the two windows of the question's period.
 
 Regression check: pass at 92 of 94 or more, as before. The record lists each miss and whether it entered the loop.
+
+## Note: forecast refusal (2026-12-05, after the A3 run)
+
+The exploratory regression diagnostic in the results record found that a routed range after the data was widened to all dates. The fix (a code refusal of questions that name a period outside the data or have a forecast word, and of a routed range that starts after the data) was found on the eval question "How many people will leave next year?". Three regression questions ("What will revenue be next year?", "What will fraud loss be next year?", and this one) now get the refusal from code, not from the models. A later regression score on these three questions measures a rule that was written for them. A new arm must state this, and it must report the score with and without these three questions.

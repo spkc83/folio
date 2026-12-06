@@ -98,6 +98,71 @@ def test_dates_outside_the_data_are_dropped_and_stated(fake_llm, seeded):
     assert any("outside the data" in a.text for a in r.assumptions)
 
 
+def test_a_range_after_the_data_is_refused_not_widened_to_all_dates(fake_llm, seeded):
+    # All-time loss is not the loss of 2030: the answer would be for another period.
+    fake_llm.push(draft(query={**LOSS, "time": {"start": "2030-01-01", "end": "2031-01-01"}}))
+    r = route("Loss by channel in 2030", seeded, "duckdb_demo", "t")
+    assert r.query is None and r.out_of_scope.startswith("The data ends in ")
+
+
+@pytest.mark.parametrize("question", [
+    "What will fraud loss be next year?",
+    "How many orders next quarter?",
+    "Forecast the fraud rate.",
+    "Predict the order count by channel.",
+    "What is the projected fraud loss?",
+])
+def test_a_forecast_question_is_refused_before_any_model_call(fake_llm, seeded, decider, question):
+    r = route(question, seeded, "duckdb_demo", "t")
+    assert r.query is None and r.out_of_scope.startswith("The data ends in ")
+    assert fake_llm.prompts == [] and decider.calls == []
+
+
+@pytest.mark.parametrize("question, names, expected", [
+    # A time dimension "Month" does not hide the unit of "next month".
+    ("How many people will leave next month?", ["Month"], True),
+    ("Show forecast revenue by region.", ["Forecast revenue"], False),  # a name is data
+    ("What is the forecasted revenue?", [], True),
+    ("Forecasting loss by channel.", [], True),
+    ("Is anyone predicting a fall?", [], True),
+    ("Loss next\nyear?", [], True),
+    ("Loss next  quarter?", [], True),
+    ("Loss over the next 3 months?", [], True),
+    ("Which channel will I see first?", [], False),
+])
+def test_forecast_phrases(question, names, expected):
+    from living_reports.harness.router import forecast_in
+    assert forecast_in(question, names) is expected
+
+
+@pytest.mark.parametrize("question, start", [
+    ("What was fraud loss in 2030?", "The data ends in "),
+    ("Fraud loss in Q1 2030 by channel.", "The data ends in "),
+    ("Fraud loss since January 2030.", "The data ends in "),
+    ("What was fraud loss in 2019?", "The data starts in "),
+])
+def test_a_named_period_outside_the_data_is_refused_before_any_model_call(
+        fake_llm, seeded, decider, question, start):
+    # ``find`` drops such a period, and all dates would answer another period.
+    r = route(question, seeded, "duckdb_demo", "t")
+    assert r.query is None and r.out_of_scope.startswith(start)
+    assert fake_llm.prompts == [] and decider.calls == []
+
+
+@pytest.mark.parametrize("question", [
+    "Fraud loss by channel since 2019.",  # since a year before the data: all the data
+    "Was fraud loss in March 2024 higher than predicted?",  # a forecast word, a period in the data
+])
+def test_a_question_about_the_data_is_not_refused(fake_llm, seeded, question):
+    fake_llm.push(draft(query=LOSS))
+    assert route(question, seeded, "duckdb_demo", "t").out_of_scope is None
+
+
+def test_will_alone_is_not_a_forecast(fake_llm, seeded):
+    fake_llm.push(draft(query=LOSS))
+    assert route("Where will I see loss by channel?", seeded, "duckdb_demo", "t").query is not None
+
+
 def test_prompt_explains_periods_and_single_values(fake_llm, seeded):
     fake_llm.push(draft(query=LOSS))
     route("Loss by channel", seeded, "duckdb_demo", "t")
@@ -393,7 +458,7 @@ def test_the_decision_gets_graph_terms_with_definitions_and_synonyms(fake_llm, s
 def test_a_question_the_decision_doubts_is_refused_with_a_doubt(fake_llm, seeded, decider):
     decider.answerable = 0.05
     fake_llm.push(draft(query={"metrics": ["order_value"]}))
-    r = route("What will revenue be next year?", seeded, "duckdb_demo", "t")
+    r = route("What is the customer satisfaction score?", seeded, "duckdb_demo", "t")
     assert r.out_of_scope and r.query is None and r.doubt
 
 
@@ -543,3 +608,28 @@ def test_with_the_loop_on_a_confident_other_metric_still_asks(fake_llm, seeded, 
     fake_llm.push(draft(query={"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"]}))
     r = route("Why is the fraud loss so high by channel?", seeded, "duckdb_demo", "t", new_report=True)
     assert r.clarify is not None and r.query is None
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("Which stores had revenue above 2000?", (False, False, False)),  # an amount, not a year
+    ("Show the top 2000 customers by revenue.", (False, False, False)),
+    ("How many sales were over 1950 dollars?", (False, False, False)),
+    ("Revenue after December 2025", (False, False, True)),  # the time after the data
+    ("Revenue after March 2025", (False, True, False)),
+    ("Revenue from 2023 to 2025", (True, True, False)),  # crosses the start: not refused
+    ("Revenue from November 2025 to February 2026", (False, True, True)),
+    ("Revenue since 2019", (False, False, False)),  # all the data
+    ("Revenue in 2019", (True, False, False)),
+    ("Revenue in 2027", (False, False, True)),
+])
+def test_periods_outside_the_data(question, expected):
+    from datetime import date
+    from living_reports.harness.entities import outside
+    assert outside(question, date(2024, 1, 1), date(2025, 12, 31)) == expected
+
+
+@pytest.mark.parametrize("question", ["Revenue for the coming year?", "Loss in the following quarter.",
+                                      "Upcoming 2 months of loss?"])
+def test_more_forecast_phrases(question):
+    from living_reports.harness.router import forecast_in
+    assert forecast_in(question, [])

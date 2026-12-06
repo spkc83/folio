@@ -13,7 +13,7 @@ from living_reports.engine.compile import compile, field_expr
 from living_reports.harness import decide, progress
 from living_reports.harness.dates import exclusive_end
 from living_reports.harness.decision_route import decided_query, mentions_metric
-from living_reports.harness.entities import Found, find
+from living_reports.harness.entities import Found, find, outside
 from living_reports.harness.llm import Tier, call_json, escape_data, inline_refs
 from living_reports.harness.reconcile import (
     CLARIFY,
@@ -154,19 +154,78 @@ FUTURE = re.compile(
     r"\b(will|next (?:year|quarter|month|week)|forecasts?|predict(?:s|ed|ion)?|projected|projections?)\b",
     re.IGNORECASE)
 
+# A question about a period after the data: "next year" counts from the data's last period, as
+# "this year" does. "will" alone is not here: "Which channel will I see first?" asks about the data.
+FORECAST = re.compile(
+    r"\b((?:next|coming|following|upcoming)\s+(?:\d+\s+)?(?:years?|quarters?|months?|weeks?)|forecast(?:s|ed|ing)?"
+    r"|predict(?:s|ed|ing|ions?)?|projected|projections?)\b",
+    re.IGNORECASE)
+
+
+def after_data(last: date) -> str:
+    """The refusal for a question about a period after the data's last day ``last``."""
+    return f"The data ends in {last:%b %Y}, so it cannot answer a question about a later period."
+
+
+def before_data(first: date) -> str:
+    """The refusal for a question about a period before the data's first day ``first``."""
+    return f"The data starts in {first:%b %Y}, so it cannot answer a question about an earlier period."
+
+
+def _names(model: SemanticModel | None) -> list[str]:
+    """Each metric and dimension label and synonym, the longest first."""
+    if model is None:
+        return []
+    vocabulary = vocabulary_of(model)
+    names = [n for t in (*vocabulary.metrics, *vocabulary.dimensions) for n in (t.label, *t.synonyms)]
+    return sorted({n for n in names if n}, key=len, reverse=True)
+
+
+def _without_names(question: str, model: SemanticModel | None) -> str:
+    """The question with each metric and dimension label and synonym removed."""
+    text = question
+    for name in _names(model):
+        text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
+    return text
+
+
+def forecast_in(question: str, names: list[str]) -> bool:
+    """True when a forecast phrase of ``question`` is not wholly inside one of ``names``. The match
+    is on the whole question, so a dimension "Month" does not hide the unit of "next month"."""
+    spans = [m.span() for n in names for m in re.finditer(rf"\b{re.escape(n)}\b", question, re.IGNORECASE)]
+    return any(not any(s <= m.start() and m.end() <= e for s, e in spans)
+               for m in FORECAST.finditer(question))
+
 
 def asks_cause(question: str, model: SemanticModel | None = None) -> bool:
     """True when the question has a cause word outside the names of the model.
 
     "Show leavers by leave reason." names the dimension "Leave reason": it asks for a breakdown,
     not a cause. Each metric and dimension label and synonym is removed before the match."""
-    text = question
-    if model is not None:
-        vocabulary = vocabulary_of(model)
-        names = [n for t in (*vocabulary.metrics, *vocabulary.dimensions) for n in (t.label, *t.synonyms)]
-        for name in sorted({n for n in names if n}, key=len, reverse=True):
-            text = re.sub(rf"\b{re.escape(name)}\b", " ", text, flags=re.IGNORECASE)
-    return bool(CAUSE.search(text))
+    return bool(CAUSE.search(_without_names(question, model)))
+
+
+def asks_forecast(question: str, model: SemanticModel | None = None) -> bool:
+    """True when the question asks about a period after the data, outside the names of the model:
+    a metric named "Forecast revenue" is data, not a forecast."""
+    return forecast_in(question, _names(model))
+
+
+def outside_data(question: str, model: SemanticModel, first: date, last: date) -> str | None:
+    """The refusal for a question about a period outside the data, else ``None``.
+
+    A named period outside the data gives no rows, and all dates would answer another period.
+    A question that also names a period inside the data is not refused: "Revenue from 2023 to
+    2025" reads the data it has, and "Was revenue in Q4 2025 higher than predicted?" asks about
+    Q4 2025."""
+    before, inside, after = outside(question, first, last)
+    if inside:
+        return None
+    if after:
+        return after_data(last)
+    if before:
+        return before_data(first)
+    return after_data(last) if asks_forecast(question, model) else None
 
 
 class RoutedQuestion(BaseModel):
@@ -297,8 +356,15 @@ def _draft_through(draft: "_Draft", last: date) -> "_Draft":
     return draft.model_copy(update={"query": _through(draft.query, last), "clarify": clarify})
 
 
+def _starts_after_data(query: Query, last: date) -> bool:
+    """True when the query's range starts after the data's last day: no rows can answer it, and
+    all dates would answer another period."""
+    return query.time is not None and query.time.start is not None and query.time.start > last
+
+
 def _inside_data(query: Query, first: date, last: date) -> tuple[Query, list[str]]:
-    """A range with no overlap with the data is a guess. Drop it and say so."""
+    """A range before the data is a guess. Drop it and say so. (A range after the data is refused
+    before this: see ``_starts_after_data``.)"""
     t = query.time
     if t is None or (t.start is None and t.end is None):
         return query, []
@@ -406,6 +472,8 @@ def route(
     model = store.graph.model(known_at=known_at)
     vocabulary = vocabulary_of(model)
     first, last = _date_range(source_id, model, vocabulary)
+    if refusal := outside_data(question, model, first, last):
+        return RoutedQuestion(objective="status", out_of_scope=refusal)
     names = wire_names(vocabulary)
     values = {member: _value_list(member, source_id, model) for member in names.values()}
     found = find(question, {m: v for m, v in values.items() if v}, first, last)
@@ -500,6 +568,8 @@ def route(
             clarify = Clarify(question=CLARIFY, options=options)
             return RoutedQuestion(objective=draft.objective, clarify=_safe_clarify(clarify))
         query, filled = options[0].query, [*filled, f"Used: {options[0].label}."]
+    if _starts_after_data(query, last):
+        return RoutedQuestion(objective=draft.objective, out_of_scope=after_data(last))
     query, notes = _inside_data(query, first, last)
     return RoutedQuestion(
         objective=draft.objective,
@@ -529,6 +599,8 @@ def _decided(query: Query, answers, found: Found, vocabulary: Vocabulary, model:
     if len(options) > 1 and _options_differ(options, source_id, store):
         clarify = Clarify(question=CLARIFY, options=options)
         return RoutedQuestion(objective="status", clarify=_safe_clarify(clarify), route="decision")
+    if _starts_after_data(query, last):
+        return RoutedQuestion(objective="status", out_of_scope=after_data(last), route="decision")
     query, notes = _inside_data(query, first, last)
     return RoutedQuestion(objective="status", query=query,
                           assumptions=_assumptions([*filled, *notes], query), route="decision")

@@ -140,6 +140,32 @@ def _limit(question: str) -> int | None:
     return None
 
 
+_DATE_WORD = re.compile(
+    r"\b(?:in|for|during|since|after|from|to|through|until|between|and|before)\s+$", re.IGNORECASE)
+
+
+def outside(question: str, first: date, last: date) -> tuple[bool, bool, bool]:
+    """``(before, inside, after)``: the question names a period that ends before the data's first
+    day, one that overlaps the data, one that starts after its last day.
+
+    A bare year counts only after a date word: "revenue above 2000" names an amount, not a year.
+    "Since 2019" with data from 2023 asks for all the data, so it is not before the data.
+    "After December 2025", with data to December 2025, asks for the time after the data."""
+    before = inside = after = False
+    for p in _periods(question, last):
+        prefix = question[: question.find(p.text)]
+        if p.text.isdigit() and _DATE_WORD.search(prefix) is None:
+            continue
+        word = _SINCE.search(prefix)
+        if p.start > last or (word is not None and word.group(1).lower() == "after" and p.end > last):
+            after = True
+        elif p.end <= first:
+            before = before or word is None
+        else:
+            inside = True
+    return before, inside, after
+
+
 def find(question: str, values: dict[str, list[str]], first: date, last: date) -> Found:
     """``values`` maps a member id to its values. ``first`` and ``last`` are the data's dates."""
     named = {m: [v for v in sorted(vs, key=str) if _named(str(v), question)] for m, vs in values.items()}

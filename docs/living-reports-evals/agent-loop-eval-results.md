@@ -152,3 +152,31 @@ Where A3 loses cause citations against A2 (33 to 22, run files compared row by r
 ### Fix after A3 (no eval run)
 
 After the A3 run, the one-period defect was fixed: the series before the question's start is at least 6 periods long (`MIN_LOOKBACK`), so "August 2025" reads February to August 2025. An offline check on the payments demo (no model calls) gives the fraud.w1 direct question three scan findings: Region = West, Fraud type = Card testing (the planted cause), and the chargeback rate. A3 had none. The eval was not run again: the fix was found on these questions, and a new run on them would measure a rule fitted to them. The A3 numbers above describe the code without this fix.
+
+### Regression diagnostic (exploratory, 2026-12-05, not preregistered)
+
+The A3 regression check ran once, with the loop on. To learn whether the loop causes the misses, the 94-question check ran 3 times with `LR_AGENT_LOOP=0` and 3 times with `LR_AGENT_LOOP=1` on the same code (`b405c18`), each demo with a new empty `LR_DATA_DIR`, other settings as for A3. Cost: $0.0348 to $0.0379 for each full run.
+
+| Arm | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Loop off | 91/94 | 90/94 | 90/94 |
+| Loop on | 90/94 | 90/94 | 90/94 |
+
+| Question | Expected | Misses, loop off | Misses, loop on |
+|---|---|---|---|
+| "Show revenue by category for 2025." | report | 3 of 3 | 3 of 3 |
+| Monthly Junior Engineering attrition rate | report | 3 of 3 | 3 of 3 |
+| "How many people will leave next year?" | out of scope | 3 of 3 | 3 of 3 |
+| "How big is the problem by category?" | clarify | 2 of 3 | 3 of 3 |
+| "How big is the problem by department?" | clarify | 0 of 3 | 0 of 3 |
+
+The loop does not cause the regression misses: with the loop off the score is also under 92 in each run. The A3 miss of "problem by department" is run-to-run variance. The 92-of-94 bar came from one run of the code before the loop.
+
+Route traces (the router called 3 times for each question, decision model warm). Source: the console output of one run of the trace script on the code before the fix; the output was not saved to a file, so these figures cannot be checked again from a run file:
+
+- **"How many people will leave next year?"** The decision model cannot say if the question is answerable (no-answer probability 0.62); its metric is leavers (confidence 0.81). The router gave a clarify ("Leavers" or "Attrition rate") in 2 of 3 calls. In 1 call it gave leavers in 2027; the data range check then used all dates, so the answer was all-time leavers with the assumption "The model gave dates outside the data, so all dates are used." That rule is from the first version of the code. This is a defect: the answer is for another period.
+- **"How big is the problem by category?"** The router refused in 2 of 3 calls and gave a clarify in 1. The decision model is sure of the breakdown (category, 0.95) and not of the metric (0.18). The no-metric clarify rule runs only after the router gives a query, so a router refusal stays. Both outcomes show no number.
+
+### Fix after the diagnostic: periods outside the data
+
+Code refuses three kinds of question before a model call: a question that names a period after the data ("What was revenue in 2027?"), one that names a period before the data ("Revenue in 2019", but not "since 2019"), and one with a forecast word ("next year", "forecast", "predicted", "projected", ...) that names no period inside the data. The refusal states the first or last month of the data: "The data ends in Dec 2025, so it cannot answer a question about a later period." A routed range that starts after the data is refused; it is no longer widened to all dates. Before the fix, a named period outside the data was dropped and the answer used all dates. "Problem by category" is not changed: both of its outcomes are safe, and a change for it would fit the eval set. Cache `claims-20`. A code review found, in round 1 (2 BLOCK, 4 MINOR), that a dimension named "Month" hid "next month" in the HR demo and that a named period outside the data still gave all dates; in round 2 (2 BLOCK, 1 MINOR), that a number such as "above 2000" read as a year, that "after December 2025" was not refused, and that a range crossing a data bound was refused. All are fixed: a bare year counts only after a date word, and a question that also names a period inside the data is not refused. A range that crosses the end of the data (for example November 2025 to February 2026) still answers for the months in the data with no note; this is older than the fix. The fix was found on an eval question: see the note in `agent-loop-eval-preregistration-2.md`.
