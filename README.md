@@ -10,6 +10,7 @@ Folio runs on generated demo data. It is a project to learn from and to experime
 - **Read a checked report.** Each report has four views: Narrative, Dashboard, Decision brief, and Evidence. Each number points to the query that made it. Each statement about the numbers is a claim that code computes and checks. Example: "Store had the highest revenue of the 3 channels ($24.7M, 58.33% of $42.4M)".
 - **See what is proven and what is not.** Each claim ends with a citation, such as [1✓]. Select it, and the section's charts show the rows that the claim reads: the other marks fade, and the cited marks get a ring. A value that no chart shows, such as a percent change, shows with its calculation. Each chart has a source line: the refresh date, what was counted, and the definition version. For each section, the Evidence view shows three lines: the numbers (checked by code), the words between them, and what the text leaves out. When only a model checked the words, the line says "Probable, not proven". When nothing checked them, it says "Not reviewed".
 - **Explore with no model call.** Filter the report, select a bar, or drag across a line. Example: select Online, and the gross margin tile changes from 33.46% to 33.38%.
+- **Ask why.** With `LR_AGENT_LOOP=1`, Folio answers a question such as "Why did Electronics gross margin fall in 2025?" with more than one query. Code finds the members and the related metrics that moved with the change, and the model selects the next query. Each kept query becomes a checked section.
 - **Ask a follow-up.** Chips under each section suggest the next view, such as "By Region" or "Electronics by Brand".
 - **Edit and publish.** Change a chip, shorten a section, or edit the words. An owner publishes a checked edition, and its questions become certified questions on the home page.
 - **Follow the data.** Load the next data snapshot. Folio checks each claim again and marks the claims that are no longer true.
@@ -111,7 +112,8 @@ The Python and web tests use a stand-in for the model, so they test the code, no
 
 ## Known limits
 
-- **Generated data only.** Folio was evaluated only on generated data, with single runs. On the demo datasets, one run gave 92 correct answers for 94 questions. Section 9 of the technical report gives the details.
+- **Generated data only.** The evaluations used only generated data, with one to three runs for each setup. On the demo datasets, six runs of one version gave 90 or 91 correct answers for 94 questions. Section 9 of the technical report gives the details.
+- **No forecasts.** Folio answers about the data that it has. It refuses a question about a period before or after the data.
 - **Probable is not proven.** Code checks each claim against the data. The words between the claims, and what the text leaves out, get only a model review or no review. The Evidence view shows which.
 - **The facts depend on the definitions.** The checks prove that the text matches the facts. They do not prove that a metric definition is correct.
 - **Demo permissions.** The `X-LR-User` header selects the user, so it gives no real security. Keep the API on the local host.

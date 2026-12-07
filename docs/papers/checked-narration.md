@@ -6,7 +6,7 @@ Code: <https://github.com/spkc83/folio> (Apache License 2.0).
 
 ## Abstract
 
-A report that a language model writes from query results has two kinds of content: numbers, and statements about numbers. Number tokens make the numbers traceable, but trend, rank, comparison, and cause words between the tokens are still free text, and a model can get them wrong while every number around them is right. This report describes an architecture in which the model writes templates and code writes the facts. Code computes the values from governed queries. It then lists the candidate claims a section supports (values, comparisons, ranks, shares, extremes, changes, trends, targets, and peaks) and renders each claim from a template with its receipt. The semantic model holds the governed definitions of metrics and dimensions. Its business fields, the better direction of a metric and its target, let code also render judgments such as "a change for the worse" and "below the target of 35.00%", so the model does not state them. The model chooses which claims to cite, puts them in order, and writes the sentences. Each value and each finding word in a sentence ("highest", "below", "rose sharply") is a token that code renders from a claim. A deterministic word guard rejects listed trend, rank, comparison, and cause words outside a token. A decision model, which returns probabilities over given answers and writes no text, scores what code cannot define against a rubric. A bounded loop ends in a section that code writes from its top claims, so no draft that failed a check is published. The same pattern runs through the rest of the pipeline: a query schema closed over the semantic model's vocabulary, a semantic engine that owns SQL, a decision model that routes plain questions and reads every other route a second time, code that fills the router's gaps and shows each repair, an escalation ladder, a sandboxed code mode, and frozen, checked editions. We state what each mechanism checks deterministically, what it only makes likely, and what it does not cover. The working hypothesis is that correctness comes from the architecture and quality comes from the model, whatever its provider or size. The evaluation uses small models as the stress case: a check that holds for a small writer also holds for a larger one. We measure whether reports state stories planted in the data, and we give an evaluation plan to test the hypothesis across model sizes.
+A report that a language model writes from query results has two kinds of content: numbers, and statements about numbers. Number tokens make the numbers traceable, but trend, rank, comparison, and cause words between the tokens are still free text, and a model can get them wrong while every number around them is right. This report describes an architecture in which the model writes templates and code writes the facts. Code computes the values from governed queries. It then lists the candidate claims a section supports (values, comparisons, ranks, shares, extremes, changes, trends, targets, and peaks) and renders each claim from a template with its receipt. The semantic model holds the governed definitions of metrics and dimensions. Its business fields, the better direction of a metric and its target, let code also render judgments such as "a change for the worse" and "below the target of 35.00%", so the model does not state them. The model chooses which claims to cite, puts them in order, and writes the sentences. Each value and each finding word in a sentence ("highest", "below", "rose sharply") is a token that code renders from a claim. A deterministic word guard rejects listed trend, rank, comparison, and cause words outside a token. A decision model, which returns probabilities over given answers and writes no text, scores what code cannot define against a rubric. A bounded loop ends in a section that code writes from its top claims, so no draft that failed a check is published. The same pattern runs through the rest of the pipeline: a query schema closed over the semantic model's vocabulary, a semantic engine that owns SQL, a decision model that routes plain questions and reads every other route a second time, code that fills the router's gaps and shows each repair, an escalation ladder, a sandboxed code mode, a bounded agent loop for "why" questions in which code searches for what moved with a change, and frozen, checked editions. We state what each mechanism checks deterministically, what it only makes likely, and what it does not cover. The working hypothesis is that correctness comes from the architecture and quality comes from the model, whatever its provider or size. The evaluation uses small models as the stress case: a check that holds for a small writer also holds for a larger one. We measure whether reports state stories and causes planted in the data, and we give an evaluation plan to test the hypothesis across model sizes.
 
 ## 1. Introduction
 
@@ -45,9 +45,9 @@ A code-checked statement is correct *relative to its facts*. Facts are as correc
 ### 1.4 Contributions
 
 1. An architecture in which the model is a template writer: it writes its own sentences, and every value and every finding word in them is a token that code rendered and checked (P6, P7).
-2. A set of patterns that keep each model step inside a boundary that code defines, from query routing to publication (P1 to P15).
+2. A set of patterns that keep each model step inside a boundary that code defines, from query routing to publication (P1 to P16).
 3. A table of what each mechanism checks, what it only makes likely, and what it does not cover (section 6).
-4. An evaluation of whether reports state planted stories (section 9.3), and a plan for narration factuality across model sizes (section 9.4).
+4. An evaluation of whether reports state planted stories (section 9.3) and planted causes (section 9.4), and a plan for narration factuality across model sizes (section 9.5).
 
 ## 2. Related work
 
@@ -211,7 +211,9 @@ Each pattern has an intent, the forces that make it necessary, the solution in t
 
 **Solution.** Before any model call, code finds four things in the question: a whole-word value of a small dimension ("Online"), one explicit period ("in 2024," "last quarter"), a start date of a change ("after March 2025," "since 2024"), and a count ("top 3"). After the router answers, `fill` in `harness/reconcile.py` adds a missing filter, time bound, or limit, and removes a breakdown that is filtered to one value. It does not change a choice the router made, with one exception: for a question about a change after or since a date, it moves the start of the series back so that the months before the date are also counted (P4). Each repair becomes an assumption that the page shows. If the filled query does not compile, the router's query stands.
 
-**Consequences.** A half-bound period is the common case. For "What was the revenue in 2024?" the router wrote a start date only, and code added the end. Without the end, the answer would include all later data.
+A named period outside the data is not a gap to fill. Before any model call, code refuses a question that names a period that starts after the data's last day or ends before its first day, or that has a forecast word ("next year", "forecast", "projected") and names no period inside the data. A question that also names a period inside the data is not refused ("Was revenue in Q4 2025 higher than predicted?"). A bare number counts as a year only after a date word, so "revenue above 2000" names an amount. A range that the router writes and that starts after the data is refused too. The refusal states where the data ends: "The data ends in Dec 2025, so it cannot answer a question about a later period."
+
+**Consequences.** A half-bound period is the common case. For "What was the revenue in 2024?" the router wrote a start date only, and code added the end. Without the end, the answer would include all later data. A period outside the data is the opposite case: without the refusal, the period was dropped and the answer used all dates. For "How many people will leave next year?", one route read "next year" as the year after the data and the page showed the leavers of all years, an answer for another period with only an assumption line to say so.
 
 **Example.** "Gross margin by channel, where the channel is Online" routes to a breakdown with a filter on Online. `fill` removes the breakdown and adds the assumption "One Channel, so no breakdown." The report shows one number instead of a chart with one bar.
 
@@ -373,6 +375,24 @@ The judge's pass is a probability, and a reader must not take it for the proof t
 
 **Example.** The retail model sets `better: higher` for revenue and gross margin, `better: lower` for the return rate and discounts, a 35% target for gross margin, and an 8% target for the return rate. For "Gross margin by store format", the section opens with "Gross margin for Outlet was 25.60%, below the target of 35.00%": a miss, because higher is better. The extreme reads "Flagship had the highest gross margin of the 3 store formats (35.60%)", and the total reads "Total gross margin across all store formats was 33.46%, below the target of 35.00%".
 
+### P16. A bounded agent loop with a code driver scan
+
+**Intent.** Answer a "why" question with more than one query, while the model still writes no value and no SQL, and while code, not the model, does the search for what moved with the change.
+
+**Forces.** A cause question needs two things: the change, and something that moved with it. One routed query shows only the change. A model that searches freely runs many queries, costs more, and can stop at the first plausible pattern. A small model often does not look in the right place. Aggregates cannot prove a cause: code can show that one member made most of a change, or that two series moved together, but not why.
+
+**Solution.** A cause question in a new report enters a loop. Code runs the routed query first. It then runs a driver scan on the results of governed queries, with no model call:
+
+1. It fixes a change window from the question's period: the period of the question, and a period of the same length before it (at least six periods of the series).
+2. For each dimension with 12 values or fewer, it splits the change into one part for each member. The parts add up to the change. A member whose part exceeds its share of the base by 25 points or more is a driver, and code splits the change again inside it.
+3. It compares the related metrics of the same dataset between the two windows. A metric that moves by 15% or more, and not only together with the metric of the question, is a finding.
+
+Up to three findings enter the loop as steps that already ran, each with a plain note. Two routing rules let a cause question reach the loop. If the question names a metric and the decision model doubts that the metrics can answer it, the router's query still runs, because the loop searches the data. If the router offers two measures, the first one runs and the page names it as an assumption. The model then takes at most six steps, and a turn has at most eight queries. Each step is one structured call that chooses one action: run one governed query, find dimension values, run a sandboxed program (P11), or finish with the steps to keep and the lead step. Each kept query becomes a section with its own claims and checks. Only the lead section has a writer and a judge. Code writes the supporting sections from their top claims, and the writer of the lead section can cite the claims of the other sections. A cost cap and the step limits end the loop. If the loop fails, the routed query answers as before.
+
+**Consequences.** Every value in a "why" answer is still a token on a governed query, and the model still writes no SQL. The sentence that links two sections ("the margin fell in the quarter that the discount rate rose") is text between tokens. Only the judge reads it, so the Evidence view marks the wording as probable, not proven. The scan finds concentration and co-movement, not cause, and it cannot find a cause that the semantic model does not hold. A question about the future does not enter the loop, because the data holds only the past. The scan adds queries but few model calls, so a question cost less with the scan than with a loop that searched alone (section 9.4).
+
+**Example.** "Why did Electronics gross margin fall in 2025?" The routed query gives gross margin for Electronics by quarter: 28.2% in Q1 and Q2, and 19.2% in Q3 and Q4. The model runs the discount rate with the same filter and grain: 10.8% in Q1 and 20.7% in Q3. It finishes with the margin as the lead section and the discount rate as a supporting section. On the HR data, the scan gives the note "Job level = Junior gives 100% of the change of Attrition rate with 33% of the base: 1.03% before 2025-04-01, 3.13% from 2025-04-01."
+
 ## 6. What is checked, what is likely, what is out of scope
 
 ### 6.1 Mechanisms
@@ -390,6 +410,8 @@ The judge's pass is a probability, and a reader must not take it for the proof t
 | Word guard | deterministic for listed words | listed trend, rank, comparison, and cause words (T1, T3) | an assertion in other words |
 | Aggregate word check | deterministic for listed words | "average" next to a total (T2) | other nouns |
 | Data brief | deterministic | silent truncation (T4) | a roll-up the reader did not expect |
+| Period check | deterministic for named periods and listed words | a named period outside the data answered with all dates (T5) | a forecast in other words; a range that crosses the end of the data |
+| Driver scan | deterministic arithmetic | a concentration or co-movement that the model did not look for | a cause outside the semantic model; co-movement that is not a cause |
 | Coverage rule | deterministic | a draft that leaves out one of the two top claims | other omissions |
 | Decision model | probabilistic | some wrong-metric answers and refusals (T5) | confident wrong readings |
 | Rubric judge | probabilistic | paraphrased claims, weak answers, unsupported actions | errors it scores above the floor |
@@ -468,7 +490,7 @@ The small tier writes flat filters with four operators. The frontier tier gets a
 
 ### 8.3 Multi-step work and more claim kinds
 
-Code mode handles questions that one query cannot answer, and each of its results enters as facts. Claim kinds grow in code, one template and one check at a time. Candidates that follow from existing results are contribution to change, concentration ("the top 2 of 4 regions made up 61.48% of revenue"), rate decomposition (the only kind of "because" the system could ever write, since it is arithmetic over a ratio's parts), and changes over equal spans only. Each kind adds to what a report can say. None changes what the model may write.
+Code mode handles questions that one query cannot answer, and each of its results enters as facts. The agent loop (P16) answers "why" questions with several governed queries, and a code scan does most of the search. Claim kinds grow in code, one template and one check at a time. Candidates that follow from existing results are contribution to change, concentration ("the top 2 of 4 regions made up 61.48% of revenue"), rate decomposition (the only kind of "because" the system could ever write, since it is arithmetic over a ratio's parts), and changes over equal spans only. Each kind adds to what a report can say. None changes what the model may write.
 
 ### 8.4 Decisions and actions with a basis
 
@@ -523,6 +545,8 @@ The runs below used the three routing datasets, a small hosted language model as
 
 Each setup ran once. A difference of three answers can be noise, but the three vague questions changed for a reason that the rule explains. The cost difference does not depend on chance in the same way, because it follows from the number of routing calls.
 
+Later, the same 94 questions ran six times on one later version of the code, three times with the agent loop (P16) off and three times with it on. The scores were 91, 90, and 90 with the loop off, and 90, 90, and 90 with it on. The two known misses failed in every run. "How many people will leave next year?" failed in every run. In one traced route, the period was dropped and the answer used all dates: the case that the period check of P3 now refuses. "How big is the problem by category?" missed in 5 of the 6 runs, where a clarify question was expected. Neither question entered the loop. One run of 94 questions cannot tell a difference of one or two answers from noise.
+
 
 ### 9.3 Insight results
 
@@ -557,7 +581,28 @@ A check can also cost recall. When the judge read the title and the heading, it 
 
 These results are on generated data with planted stories and single-turn questions. They support the working hypothesis only in part: the architecture decides which stories can appear, and the model's choices did not add stories here.
 
-### 9.4 Evaluation plan
+### 9.4 Why-question results
+
+A third evaluation measures whether a "why" answer cites the cause that the data holds. Seven stories in the three datasets have a planted cause and a planted effect, for example Outlet stores that miss the margin target, with a discount share 12 points higher than the other formats. Each story has a direct question and a topic question (14 questions), and each arm ran 3 times on each dataset (42 answers). Code scores each answer with rules, as in section 9.3. The writer is a small hosted model and the decision model has 4B parameters. The questions are not held out: the driver scan was designed with these stories in view, so the scan figures are an upper estimate for new data.
+
+| Measure (of 42 answers) | No loop | Loop, no scan | Loop with the scan (P16) |
+|---|---|---|---|
+| Cause cited | 0 | 9 | 22 |
+| Effect cited | 12 | 14 | 28 |
+| Answers that reached a report | 27 | 27 | 39 |
+| Traced-value errors (facts checked) | 0 (135) | 0 (564) | 0 (915) |
+| Mean cost per question | $0.00058 | $0.00219 | $0.00169 |
+| Mean wall time per question | 6.2 s | 18.6 s | 13.3 s |
+
+- With no loop, one query cannot hold a cause, so no answer cited one.
+- The loop alone found a cause in 9 answers at 3.8 times the cost. The scan raised the count to 22 and lowered the cost to 2.9 times that of no loop. The scan's queries need no model call.
+- No traced value was wrong in any arm. The loop adds queries and sections, not unchecked numbers.
+- Routing limits the result. Without the two routing rules of P16, 15 answers ended in a clarify question or a refusal before any loop ran. With them, 3 did.
+- With the scan, one story of the seven had its cause cited in no answer.
+
+A cited cause here is a claim that states the planted co-movement or concentration. It shows that the report names what moved with the change. It does not show that the report proves why.
+
+### 9.5 Evaluation plan
 
 No narration-factuality measurement exists yet. The hypotheses and the measurements that would test them:
 
@@ -582,7 +627,9 @@ The setups should cover at least three model sizes with the same harness, with a
 7. **Calibration.** The decision model's probabilities are not calibrated, and the thresholds were set by hand.
 8. **Word-guard false positives.** Innocent phrases with a listed word are rejected. Every exception weakens a deterministic check and needs a reason.
 9. **Backends that ignore schemas.** Validation and repair keep the output correct, but cost and latency are higher.
-10. **More business knowledge in the graph.** Three extensions follow P15. Dimension hierarchies (a region contains stores) would let code make drill-down claims, such as the share of a region's revenue that its top stores make. Claims and decisions as graph nodes, linked to the metrics and fields they read, would let one graph query find every report that states a claim and recheck it after new data. Questions that name a past definition ("under the rule in force in Q2 2025") would use the graph's valid time, which today only editions use.
+10. **Causes.** The driver scan (P16) finds concentration and co-movement on the semantic model's metrics and small dimensions. It cannot find a cause outside them, and it cannot tell a cause from a series that moved for another reason.
+11. **Ranges across the end of the data.** A routed range that starts inside the data and ends after it answers for the months in the data, with no note on the page.
+12. **More business knowledge in the graph.** Three extensions follow P15. Dimension hierarchies (a region contains stores) would let code make drill-down claims, such as the share of a region's revenue that its top stores make. Claims and decisions as graph nodes, linked to the metrics and fields they read, would let one graph query find every report that states a claim and recheck it after new data. Questions that name a past definition ("under the rule in force in Q2 2025") would use the graph's valid time, which today only editions use.
 
 ## 11. Conclusion
 
@@ -590,7 +637,7 @@ A numeric report has two kinds of content: the numbers and the statements about 
 
 The design also has clear limits. The guarantee is relative to the facts. Code checks only the claim kinds it renders. True claims can mislead by omission. A recommendation is an opinion with checked reasons. The router can answer the wrong question correctly, and the reader's protection is to see the query.
 
-The evidence so far is about query routing on generated datasets, with single runs, and it says little about narration quality. The hypothesis to test is that larger models improve the model's choices and reduce retries, and that they do not change which statements about numbers can reach the page without a receipt. The architecture decides that, and the architecture is the same for every model provider and size.
+The evidence so far is from generated datasets: query routing, planted stories, and planted causes, with one to three runs for each setup. It says little about narration quality. The hypothesis to test is that larger models improve the model's choices and reduce retries, and that they do not change which statements about numbers can reach the page without a receipt. The architecture decides that, and the architecture is the same for every model provider and size.
 
 ## References
 
