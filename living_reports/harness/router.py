@@ -12,7 +12,7 @@ from living_reports.engine import OutOfScope, Query
 from living_reports.engine.compile import compile, field_expr
 from living_reports.harness import decide, progress
 from living_reports.harness.dates import exclusive_end
-from living_reports.harness.decision_route import decided_query, mentions_metric
+from living_reports.harness.decision_route import decided_query, mentions_metric, named_dimensions
 from living_reports.harness.entities import Found, find, outside
 from living_reports.harness.llm import Tier, call_json, escape_data, inline_refs
 from living_reports.harness.reconcile import (
@@ -376,6 +376,30 @@ def _inside_data(query: Query, first: date, last: date) -> tuple[Query, list[str
     return query.model_copy(update={"time": time}), [note]
 
 
+def _metric_clarify(question: str, answers, vocabulary: Vocabulary, model: SemanticModel,
+                    source_id: str, store: Store, settings) -> Clarify | None:
+    """A choice of metric in place of the router's refusal, or ``None``.
+
+    "How big is the problem by category?" names a dimension and no metric. The router can refuse
+    it, but the person asks about the data: the decision model finds it answerable, so Folio asks
+    which metric, by that dimension. A question about a concept that the model does not hold
+    ("How many employees work in each region?") scores below ``decide_answerable_floor`` and
+    stays refused."""
+    yes = (answers or {}).get("answerable")
+    metric = (answers or {}).get("metric")
+    if (yes is None or yes.noul is None or yes.noul < settings.decide_answerable_floor
+            or metric is None or mentions_metric(question, vocabulary.metrics)):
+        return None
+    dims = named_dimensions(question, vocabulary.dimensions)
+    if len(dims) != 1:
+        return None
+    queries = [Query(metrics=[m], dimensions=dims) for m, _ in metric.top(2)]
+    options = [ClarifyOption(label=option_label(q, vocabulary), query=q) for q in queries if _runs(q, model)]
+    if len(options) < 2 or not _options_differ(options, source_id, store):
+        return None
+    return _safe_clarify(Clarify(question=CLARIFY, options=options))
+
+
 def _safe_clarify(clarify: Clarify) -> Clarify:
     options = [
         o if _clean(o.label) else o.model_copy(update={"label": f"Meaning {chr(65 + i)}"})
@@ -514,6 +538,9 @@ def route(
     finally:
         _NAMES.reset(token)
     draft = _draft_through(draft, last)
+    if draft.out_of_scope and (clarify := _metric_clarify(question, answers, vocabulary, model,
+                                                          source_id, store, settings)):
+        return RoutedQuestion(objective=draft.objective, clarify=clarify)
     if draft.out_of_scope:
         reason = draft.out_of_scope if _clean(draft.out_of_scope) else NOT_ANSWERABLE
         return RoutedQuestion(

@@ -112,7 +112,7 @@ The Python and web tests use a stand-in for the model, so they test the code, no
 
 ## Known limits
 
-- **Generated data only.** The evaluations used only generated data, with one to three runs for each setup. On the demo datasets, six runs of one version gave 90 or 91 correct answers for 94 questions. Section 9 of the technical report gives the details.
+- **Generated data only.** The evaluations used only generated data, with one to three runs for each setup. On the demo datasets, three runs of the current version gave 92 correct answers for 94 questions. Section 9 of the technical report gives the details.
 - **No forecasts.** Folio answers about the data that it has. It refuses a question about a period before or after the data.
 - **Probable is not proven.** Code checks each claim against the data. The words between the claims, and what the text leaves out, get only a model review or no review. The Evidence view shows which.
 - **The facts depend on the definitions.** The checks prove that the text matches the facts. They do not prove that a metric definition is correct.

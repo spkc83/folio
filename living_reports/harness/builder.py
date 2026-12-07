@@ -369,6 +369,16 @@ def _cut_short(query: Query, results: dict[str, Result], ref: str) -> str | None
     return month_range(stop - timedelta(days=1), stop - timedelta(days=1))
 
 
+def _starts_late(query: Query, results: dict[str, Result], ref: str) -> str | None:
+    """"Jan 2024" when the data starts after the start of the period that the query asks for."""
+    t = query.time
+    months = _month_values(results.get(f"{ref}_months") or results[ref])
+    if not (t and t.start and months):
+        return None
+    first = date.fromisoformat(str(min(months))[:10])
+    return month_range(first, first) if first > t.start else None
+
+
 def _segment_label(query: Query) -> str | None:
     """The filter values of a section, as people read them: ``West``."""
     values = [value_label(f.member, v) for f in flat_filters(query.filters)
@@ -502,10 +512,18 @@ def _kicker(query: Query, results: dict[str, Result], ref: str) -> str:
     """``Fraud loss, Jan 2024 – Nov 2025``: the months people read, the end inclusive."""
     labels = [m["label"] for m in results[ref].metric_meta.values()]
     period = _display_period(query, results, ref) or "all dates"
-    if (end := _cut_short(query, results, ref)) is not None:
-        # The period asked for, and where the data stops: "Jan 2025 – Dec 2025 (data to Nov 2025)".
-        period = f"{month_range(query.time.start, query.time.end - timedelta(days=1))} (data to {end})" \
-            if query.time.start else f"{period} (data to {end})"
+    start, end = _starts_late(query, results, ref), _cut_short(query, results, ref)
+    if start is not None or end is not None:
+        # The period asked for, and where the data starts and stops:
+        # "Jan 2025 – Dec 2025 (data to Nov 2025)", "Jan 2023 – Dec 2025 (data from Jan 2024)".
+        t = query.time
+        if t.start and t.end:
+            period = month_range(t.start, t.end - timedelta(days=1))
+        if start and end:
+            span = f"from {start} to {end}"
+        else:
+            span = f"from {start}" if start else f"to {end}"
+        period = f"{period} (data {span})"
     return f"{', '.join(labels)}, {period}"
 
 

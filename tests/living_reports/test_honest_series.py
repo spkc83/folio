@@ -115,6 +115,19 @@ def test_the_kicker_says_where_the_data_ends():
         "Discount rate, Jan 2025 – Dec 2025 (data to Nov 2025)")
 
 
+def test_the_kicker_says_where_the_data_starts_and_ends():
+    # "Revenue from 2023 to 2025" with data from Jan 2024 to Nov 2025: the rows cover less.
+    query = Query(metrics=["discount_rate"], time=TimeRange(start=date(2023, 1, 1), end=date(2026, 1, 1)))
+    rows = [[f"{y}-{m:02d}-01", 0.1] for y in (2024, 2025) for m in range(1, 13)][:-1]
+    months = result([MONTH, "discount_rate"], rows, [MONTH], meta=RATE)
+    main = result(["discount_rate"], [[0.1]], [], meta=RATE)
+    assert _kicker(query, {"q1": main, "q1_months": months}, "q1") == (
+        "Discount rate, Jan 2023 – Dec 2025 (data from Jan 2024 to Nov 2025)")
+    only_start = query.model_copy(update={"time": TimeRange(start=date(2023, 1, 1), end=date(2025, 12, 1))})
+    assert _kicker(only_start, {"q1": main, "q1_months": months}, "q1") == (
+        "Discount rate, Jan 2023 – Nov 2025 (data from Jan 2024)")
+
+
 def test_a_cited_change_of_the_total_gets_a_line_under_the_bars():
     out, facts = _monthly([0.10, 0.08, 0.13])
     claims = {c.id: c for c in out.claims}

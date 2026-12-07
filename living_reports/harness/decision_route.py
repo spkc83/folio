@@ -104,6 +104,12 @@ def named_metrics(question: str, metrics: list[Term]) -> list[str]:
     return named
 
 
+def named_dimensions(question: str, dimensions: list[Term]) -> list[str]:
+    """The ids of the dimensions that the question names by label or synonym, time dimensions
+    left out: "by category" names ``products.category``."""
+    return [t.id for t in dimensions if not t.is_time and _names(question, t)]
+
+
 def mentions_metric(question: str, metrics: list[Term]) -> bool:
     """The question names some metric, by its name, a synonym, or the last word of its name
     ("loss" for "Fraud loss"). A question that names none ("the fraud number") is vague."""

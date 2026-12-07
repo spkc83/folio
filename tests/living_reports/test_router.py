@@ -633,3 +633,27 @@ def test_periods_outside_the_data(question, expected):
 def test_more_forecast_phrases(question):
     from living_reports.harness.router import forecast_in
     assert forecast_in(question, [])
+
+
+def test_a_refused_question_with_a_dimension_and_no_metric_gets_a_metric_choice(fake_llm, seeded, decider):
+    # "the problem" names no metric; the router can refuse, but the question is about the data.
+    decider.answerable = 0.6
+    decider.metrics = {"fraud_loss": 0.5, "fraud_rate": 0.4, "order_count": 0.1}
+    fake_llm.push(draft(out_of_scope="No metric measures the problem."))
+    r = route("How big is the problem by region?", seeded, "duckdb_demo", "t")
+    assert r.out_of_scope is None and r.clarify
+    assert [(o.query.metrics, o.query.dimensions) for o in r.clarify.options] == [
+        (["fraud_loss"], ["dealers.region"]), (["fraud_rate"], ["dealers.region"])]
+
+
+@pytest.mark.parametrize("question, answerable", [
+    ("How many employees work in each region?", 0.05),  # a concept the model does not hold
+    ("How big is the fraud loss problem by region?", 0.6),  # names a metric: the refusal stands
+    ("How big is the problem?", 0.6),  # names no dimension
+])
+def test_the_router_refusal_stays(fake_llm, seeded, decider, question, answerable):
+    decider.answerable = answerable
+    decider.metrics = {"fraud_loss": 0.5, "fraud_rate": 0.4, "order_count": 0.1}
+    fake_llm.push(draft(out_of_scope="No such metric."))
+    r = route(question, seeded, "duckdb_demo", "t")
+    assert r.out_of_scope and r.clarify is None
