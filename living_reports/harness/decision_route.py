@@ -104,6 +104,26 @@ def named_metrics(question: str, metrics: list[Term]) -> list[str]:
     return named
 
 
+_GRAIN_WORDS = {"daily": "day", "weekly": "week", "monthly": "month", "quarterly": "quarter",
+                "yearly": "year", "annual": "year", "annually": "year"}
+_NAMED_GRAIN = re.compile(
+    r"\b(daily|weekly|monthly|quarterly|yearly|annual|annually)\b"
+    r"|\b(?:by|each|every)\s+(day|week|month|quarter|year)\b", re.IGNORECASE)
+
+
+def named_grain(question: str) -> str | None:
+    """The time grain that the question names: "monthly" and "by month" give ``month``."""
+    m = _NAMED_GRAIN.search(question)
+    if m is None:
+        return None
+    return _GRAIN_WORDS[m.group(1).lower()] if m.group(1) else m.group(2).lower()
+
+
+def names_metric(question: str, metric: str, metrics: list[Term]) -> bool:
+    """The question names this metric, by its name, a synonym, or the last word of its name."""
+    return any(t.id == metric and _names(question, t, last_word=True) for t in metrics)
+
+
 def named_dimensions(question: str, dimensions: list[Term]) -> list[str]:
     """The ids of the dimensions that the question names by label or synonym, time dimensions
     left out: "by category" names ``products.category``."""

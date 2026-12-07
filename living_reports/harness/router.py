@@ -12,7 +12,12 @@ from living_reports.engine import OutOfScope, Query
 from living_reports.engine.compile import compile, field_expr
 from living_reports.harness import decide, progress
 from living_reports.harness.dates import exclusive_end
-from living_reports.harness.decision_route import decided_query, mentions_metric, named_dimensions
+from living_reports.harness.decision_route import (
+    decided_query,
+    mentions_metric,
+    named_dimensions,
+    names_metric,
+)
 from living_reports.harness.entities import Found, find, outside
 from living_reports.harness.llm import Tier, call_json, escape_data, inline_refs
 from living_reports.harness.reconcile import (
@@ -576,7 +581,12 @@ def route(
         return RoutedQuestion(
             objective=draft.objective, out_of_scope=error.reason, detail=error.detail
         )
-    if (doubt := doubt_answer(answers, settings)) and not loop_cause:
+    # A metric that the question names and that both readers choose can answer it: the doubt is
+    # for a concept outside the model ("customer satisfaction"), not "revenue ... for 2025". A
+    # cause question keeps the doubt: one query cannot say why, and only the loop searches.
+    agreed = (not asks_cause(question, model) and len(draft.query.metrics) == 1 and names_metric(question, draft.query.metrics[0], vocabulary.metrics)
+              and _confident_metric(answers, settings) == draft.query.metrics[0])
+    if (doubt := doubt_answer(answers, settings)) and not loop_cause and not agreed:
         return RoutedQuestion(objective=draft.objective, out_of_scope=NOT_ANSWERABLE, doubt=doubt)
     query, filled = _filled(draft.query, found, vocabulary, model, question)
     query, read, choices = checked_values(query, index, question, model, turn_id)

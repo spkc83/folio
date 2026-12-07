@@ -657,3 +657,23 @@ def test_the_router_refusal_stays(fake_llm, seeded, decider, question, answerabl
     fake_llm.push(draft(out_of_scope="No such metric."))
     r = route(question, seeded, "duckdb_demo", "t")
     assert r.out_of_scope and r.clarify is None
+
+
+@pytest.mark.parametrize("question, grain", [
+    ("What is the monthly fraud rate?", "month"),
+    ("Fraud loss by quarter in 2024.", "quarter"),
+    ("What is the fraud rate?", None),
+])
+def test_a_grain_that_the_question_names_is_filled(fake_llm, seeded, question, grain):
+    fake_llm.push(draft(query={"metrics": ["fraud_rate"]}))
+    r = route(question, seeded, "duckdb_demo", "t")
+    assert (r.query.time.grain if r.query.time else None) == grain
+
+
+def test_the_doubt_does_not_refuse_a_named_metric_that_both_readers_choose(fake_llm, seeded, decider):
+    # "Show revenue by category for 2025.": the metric is named and both readers choose it.
+    decider.answerable = 0.28
+    decider.metrics = {"fraud_loss": 0.95, "fraud_rate": 0.03, "order_count": 0.02}
+    fake_llm.push(draft(query={"metrics": ["fraud_loss"], "dimensions": ["dealers.region"]}))
+    r = route("Show fraud loss by region for 2024.", seeded, "duckdb_demo", "t")
+    assert r.out_of_scope is None and r.query.metrics == ["fraud_loss"]

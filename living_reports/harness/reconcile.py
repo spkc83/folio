@@ -112,6 +112,12 @@ def fill(query: Query, found: Found, vocabulary: Vocabulary,
                 grain=time.grain if time else None,
             )
             notes.append("Only the period that the question names.")
+    grain = decision_route.named_grain(question)
+    if grain is not None and grain in vocabulary.grains and (time is None or time.grain is None):
+        # "the monthly attrition rate": a series by month, which the router can leave out.
+        time = TimeRange(field=time.field if time else None, start=time.start if time else None,
+                         end=time.end if time else None, grain=grain)
+        notes.append(f"By {grain}, as the question asks.")
     if found.since is not None and decision_route.asks_movement(question):
         time, note = _with_months_before(time, found.since)
         notes += [note] if note else []
