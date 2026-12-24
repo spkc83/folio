@@ -70,6 +70,14 @@ class NodeChange(BaseModel):
     payload: dict
 
 
+class RetireChange(BaseModel):
+    """End a live node. Its history stays readable."""
+
+    op: Literal["retire"] = "retire"
+    id: str
+    kind: str
+
+
 class EdgeChange(BaseModel):
     kind: str
     from_id: str
@@ -84,7 +92,10 @@ class EdgeChange(BaseModel):
 
 class Proposal(BaseModel):
     id: str
-    change: NodeChange | EdgeChange
+    change: NodeChange | EdgeChange | RetireChange
+    # The live version of the node when the change was proposed (0: no live node). ``None`` on
+    # a proposal stored before this field existed, and on an edge.
+    base_version: int | None = None
     reason: str
     proposed_by: str
     created_at: datetime

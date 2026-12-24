@@ -47,6 +47,8 @@ log = logging.getLogger(__name__)
 
 Kind = Literal["new_data", "new_column", "new_value", "definition", "question"]
 NEW_FOR = timedelta(hours=24)
+# The reasons of proposals that code wrote: discovery, an imported file, a source check.
+MODEL_REASONS = ("discovery:", "import:", "sync:")
 
 
 class ChangeItem(BaseModel):
@@ -453,6 +455,7 @@ def confirm_proposal(
     """
     if by in proposers_of(store, proposal):
         raise Forbidden(OWN)
+    _refuse_outdated(proposal, store)
     change = proposal.change
     was_live = isinstance(change, NodeChange) and store.graph.slice().node(change.id) is not None
     with store.transaction():
@@ -464,6 +467,19 @@ def confirm_proposal(
         return entity
     apply_confirmed(store.graph.proposal(proposal.id) or proposal, ctx, refresh=was_live)
     return entity
+
+
+def _refuse_outdated(proposal: Proposal, store) -> None:
+    """A machine's proposal holds the whole payload. When the node changed after the proposal,
+    a confirm would undo that change, so it is refused."""
+    if proposal.base_version is None or not proposal.reason.startswith(MODEL_REASONS):
+        return
+    node = store.graph.slice().node(proposal.change.id)
+    if (node.version if node is not None else 0) != proposal.base_version:
+        raise GraphError(
+            f"{proposal.change.id} changed after this was proposed. "
+            "Reject this item, or run the step that proposed it again."
+        )
 
 
 def reject_proposal(proposal: Proposal, by: str, note: str, store) -> Proposal:

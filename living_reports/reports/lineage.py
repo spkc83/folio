@@ -8,6 +8,11 @@ import json
 
 from folio_graph import Proposal
 
+# The proposers that are code, not people. ``SYSTEM`` also closes a proposal that a newer run
+# replaces or that no longer applies.
+SYSTEM = "system"
+MACHINES = ("discovery", "sync", SYSTEM)
+
 OWN = "The person who proposed a change cannot decide on it."
 
 

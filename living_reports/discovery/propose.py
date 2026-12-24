@@ -191,7 +191,7 @@ def to_changes(
                 name=m.name, label=m.label, format=m.format, definition=m.definition,
                 synonyms=m.synonyms,
                 measure=Measure(agg=m.agg, field=m.field, dataset=m.dataset, filter=m.filter),
-                certified=True,
+                certified=True, better=m.better,
             )
         except ValidationError as error:
             drop(m.name, "MetricBinding", _first_error(error))

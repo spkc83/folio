@@ -412,6 +412,31 @@ def _metric_payload(
     return MetricBindingPayload(**base, expression=expression, certified=False)
 
 
+def unstated(doc: OssieDocument) -> dict[str, set[str]]:
+    """The payload keys that ``doc`` does not state, by change id. An import keeps the live
+    value of each one, so a plain document does not clear a label or a target."""
+    out: dict[str, set[str]] = {}
+
+    def note(node_id: str, **stated: object) -> None:
+        out[node_id] = {k for k, v in stated.items() if not v}
+
+    for d in doc.datasets:
+        times = [f for f in d.fields if f.dimension is not None and f.dimension.is_time]
+        note(d.name, description=d.description, primary_key=d.primary_key,
+             time_field=_folio(d.custom_extensions).get("time_field") or times)
+        for f in d.fields:
+            note(f"{d.name}.{f.name}", label=f.label, synonyms=_synonyms(f.ai_context),
+                 dimension=f.dimension is not None or "dimension" in _folio(f.custom_extensions))
+    for r in doc.relationships:
+        note(r.name, role=_folio(r.custom_extensions).get("role"))
+    for m in [*doc.metrics, *(m for d in doc.datasets for m in d.metrics)]:
+        data = _folio(m.custom_extensions)
+        note(m.name, label=data.get("label"), format=data.get("format"),
+             definition=m.description, synonyms=_synonyms(m.ai_context),
+             better=data.get("better"), target=data.get("target") is not None)
+    return out
+
+
 def document_to_changes(
     doc: OssieDocument, source: SourcePayload, catalog: Catalog | None = None
 ) -> tuple[list[NodeChange], list[Dropped]]:

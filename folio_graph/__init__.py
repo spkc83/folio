@@ -18,6 +18,7 @@ from folio_graph.model import (
     Node,
     NodeChange,
     Proposal,
+    RetireChange,
 )
 from folio_graph.slice import GraphSlice
 
@@ -36,4 +37,5 @@ __all__ = [
     "Node",
     "NodeChange",
     "Proposal",
+    "RetireChange",
 ]

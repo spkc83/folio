@@ -5,9 +5,10 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from folio_graph import NodeChange, Proposal
+from folio_graph import GraphError, NodeChange, Proposal
 from living_reports.discovery.candidates import relationship_candidates
 from living_reports.discovery.draft import DiscoveryDraft, dataset_tables
+from living_reports.discovery.merge import align, change_key, merge, rejected_payloads
 from living_reports.discovery.preview import model_from_changes
 from living_reports.discovery.probe import Probe, probe_changes
 from living_reports.discovery.propose import (
@@ -16,7 +17,7 @@ from living_reports.discovery.propose import (
     to_changes,
     with_relationship_keys,
 )
-from living_reports.reports.lineage import record
+from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
 from living_reports.semantic.kinds import SourcePayload
 from living_reports.sources.base import Catalog
 from living_reports.sources.registry import source_for
@@ -34,6 +35,10 @@ class DiscoveryRun(BaseModel):
     proposal_ids: list[str]
     dropped: list[Dropped]
     skipped: list[str]
+    # Live metrics whose confirmed formula stays although the draft has another one.
+    kept: list[str] = []
+    # Items not proposed because a person rejected the same item before.
+    rejected_before: list[str] = []
 
 
 class ProposalView(BaseModel):
@@ -55,7 +60,8 @@ def fresh_catalog(source) -> Catalog:
 
 
 def discover(
-    source_id: str, ctx, *, by: str = "discovery", draft: DiscoveryDraft | None = None
+    source_id: str, ctx, *, by: str = "discovery", draft: DiscoveryDraft | None = None,
+    include_rejected: bool = False,
 ) -> DiscoveryRun:
     """Propose a mapping layer for ``source_id``. ``ctx`` is an ``AskContext``.
 
@@ -73,7 +79,7 @@ def discover(
     )
     changes, dropped = to_changes(draft, catalog, payload)
     return propose_changes(changes, source_id, ctx, by=by, reason_prefix="discovery",
-                           dropped=dropped)
+                           dropped=dropped, include_rejected=include_rejected)
 
 
 def propose_changes(
@@ -85,11 +91,16 @@ def propose_changes(
     reason_prefix: str,
     dropped: list[Dropped] | None = None,
     note: str = "",
+    unstated: dict[str, set[str]] | None = None,
+    include_rejected: bool = False,
 ) -> DiscoveryRun:
     """Probe ``changes`` on the source, drop the failures, and propose the rest.
 
-    A change whose live node already has the same payload, or that a pending proposal
-    already holds, is skipped. One transaction writes the proposals, probes, and the run.
+    Each change is merged with the live node first, so a confirmed meaning stays (see
+    ``discovery.merge``). ``unstated`` is for a document: the keys that it does not state, by
+    change id. A change that alters nothing, or that a pending proposal already holds, is
+    skipped, and so is one that a person rejected before. One transaction writes the
+    proposals, probes, and the run.
     """
     store: Store = ctx.store
     fg = store.graph
@@ -97,6 +108,27 @@ def propose_changes(
     live = fg.slice()
     changes, foreign = _keep_to_source(changes, source_id, live)
     dropped = [*(dropped or []), *foreign]
+    if unstated is None:
+        changes, twins = align(changes, live)
+        dropped += [Dropped(name=i, kind=k, reason=why) for i, k, why in twins]
+    registry = fg.graph.registry
+    pending = _pending_changes(store)
+    merged, kept = [], []
+    for c in changes:
+        base = _base_payload(c, live, pending, unstated is not None, store)
+        if base is not None:
+            payload, other = merge(c.kind, base, c.payload,
+                                   None if unstated is None else unstated.get(c.id, set()))
+            if other:
+                kept.append(c.id)
+            c = c.model_copy(update={"payload": payload})
+            try:
+                registry.validate(c)
+            except GraphError as error:
+                dropped.append(Dropped(name=c.id, kind=c.kind, reason=str(error)))
+                continue
+        merged.append(c)
+    changes = merged
     known = fg.model() if live.node(source_id) is not None else None
     claimed = with_relationship_keys(changes)
     probes = probe_changes(claimed, model_from_changes(claimed, known), source)
@@ -109,27 +141,36 @@ def propose_changes(
     final = with_relationship_keys([c for c in changes if c.id not in failed])
     run = DiscoveryRun(
         id=uuid.uuid4().hex[:12], source_id=source_id, started_at=store.now(), by=by,
-        proposal_ids=[], dropped=dropped, skipped=[],
+        proposal_ids=[], dropped=dropped, skipped=[], kept=kept,
     )
     reason = f"{reason_prefix}:{run.id}" + (f" ({note})" if note else "")
-    registry = fg.graph.registry
+    rejected = set() if include_rejected else rejected_payloads(fg)
     with store.transaction():
-        held = {
-            (p.change.id, p.change.kind): p.change.payload
-            for p in fg.pending()
-            if isinstance(p.change, NodeChange)
-        }
         for c in final:
             payload = registry.validate(c)
             node = live.node(c.id)
-            if (node is not None and node.kind == c.kind and node.payload == payload) or held.get(
-                (c.id, c.kind)
-            ) == payload:
+            change = NodeChange(id=c.id, kind=c.kind, payload=payload)
+            held = pending.get(c.id, [])
+            if (node is not None and node.kind == c.kind and node.payload == payload) or any(
+                p.change.payload == payload and _current(p, live) for p in held
+            ):
                 run.skipped.append(c.id)
                 continue
-            proposal = fg.propose(NodeChange(id=c.id, kind=c.kind, payload=payload), by, reason)
+            if change_key(change) in rejected:
+                run.rejected_before.append(c.id)
+                continue
+            lineage = [by]
+            for old in held:
+                who = proposers_of(store, old)
+                if is_model_proposal(old) and set(who) <= {*MACHINES, by}:
+                    fg.reject(old.id, SYSTEM, f"replaced by run {run.id}")
+                elif by in MACHINES and is_model_proposal(old) and _current(old, live):
+                    # The merge kept this person's edit, so they stay a proposer of it.
+                    fg.reject(old.id, SYSTEM, f"replaced by run {run.id}")
+                    lineage = [*who, *lineage]
+            proposal = fg.propose(change, by, reason)
             run.proposal_ids.append(proposal.id)
-            record(store, proposal.id, [by])
+            record(store, proposal.id, lineage)
             if c.id in probes:
                 store.execute(
                     "INSERT INTO discovery_probes VALUES (?, ?, ?)",
@@ -140,6 +181,31 @@ def propose_changes(
             (run.id, source_id, store.ts(run.started_at), run.model_dump_json()),
         )
     return run
+
+
+def _pending_changes(store: Store) -> dict[str, list[Proposal]]:
+    out: dict[str, list[Proposal]] = {}
+    for p in store.graph.pending():
+        if isinstance(p.change, NodeChange):
+            out.setdefault(p.change.id, []).append(p)
+    return out
+
+
+def _current(p: Proposal, live) -> bool:
+    """The node did not change after ``p`` was proposed."""
+    node = live.node(p.change.id)
+    return p.base_version is None or p.base_version == (node.version if node else 0)
+
+
+def _base_payload(c: NodeChange, live, pending, document: bool, store: Store) -> dict | None:
+    """What a draft merges into: a pending item that a person edited, else the live node."""
+    if not document:
+        for p in pending.get(c.id, []):
+            person = set(proposers_of(store, p)) - set(MACHINES)
+            if person and is_model_proposal(p) and p.change.kind == c.kind and _current(p, live):
+                return p.change.payload
+    node = live.node(c.id)
+    return node.payload if node is not None and node.kind == c.kind else None
 
 
 def _datasets_of(c: NodeChange) -> list[str]:

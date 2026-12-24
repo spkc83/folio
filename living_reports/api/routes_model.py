@@ -39,6 +39,7 @@ from living_reports.semantic.ossie import (
     document_to_changes,
     export_model,
     parse_document,
+    unstated,
 )
 from living_reports.sources import SourceError
 from living_reports.sources.registry import source_for, sources
@@ -48,6 +49,7 @@ router = APIRouter(prefix="/api/model")
 
 class DiscoverBody(BaseModel):
     source_id: str
+    include_rejected: bool = False
 
 
 class ConfirmBody(BaseModel):
@@ -85,7 +87,7 @@ def run_discovery(body: DiscoverBody, s: Stores = Depends(stores)) -> DiscoveryR
     owner(s)
     ctx = context_for(body.source_id, s)
     try:
-        return discover(body.source_id, ctx)
+        return discover(body.source_id, ctx, include_rejected=body.include_rejected)
     except ModelUnavailable as error:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from error
     except InvalidModelOutput as error:
@@ -175,7 +177,7 @@ def import_document(body: ImportBody, s: Stores = Depends(stores)) -> ImportResu
         changes, dropped = document_to_changes(doc, payload, fresh_catalog(source))
         # The importer is the proposer: another owner confirms (four eyes, as for rename).
         run = propose_changes(changes, body.source_id, ctx, by=s.user, reason_prefix="import",
-                              dropped=dropped, note=f"by {s.user}")
+                              dropped=dropped, unstated=unstated(doc), note=f"by {s.user}")
     except SourceError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except (ValueError, GraphError) as error:

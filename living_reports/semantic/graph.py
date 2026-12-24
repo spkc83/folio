@@ -21,6 +21,7 @@ from folio_graph import (
     Node,
     NodeChange,
     Proposal,
+    RetireChange,
 )
 from folio_graph.engine import utcnow
 from living_reports.semantic.kinds import FOLIO_KINDS
@@ -166,14 +167,23 @@ class FolioGraph:
             proposal = self.graph.propose(change, by, reason)
             return self.graph.confirm(proposal.id, by, valid_from=valid_from)
 
-    def propose(self, change: NodeChange | EdgeChange, by: str, reason: str) -> Proposal:
+    def propose(
+        self, change: NodeChange | EdgeChange | RetireChange, by: str, reason: str
+    ) -> Proposal:
         return self.graph.propose(change, by, reason)
 
     def confirm(
         self, proposal_id: str, by: str, valid_from: datetime | None = None
     ) -> Node | Edge:
-        """Confirm a proposal and its derived edges in one transaction."""
+        """Confirm a proposal and its derived edges in one transaction. A node that other live
+        model nodes use cannot retire: the error names them."""
         with self.backend.transaction():
+            proposal = self.graph.backend.proposal(proposal_id)
+            if proposal is not None and isinstance(proposal.change, RetireChange):
+                target = proposal.change.id
+                if users := self.blockers(target):
+                    verb = "uses" if len(users) == 1 else "use"
+                    raise GraphError(f"{', '.join(users)} {verb} {target}. Retire or change that first.")
             return self.graph.confirm(proposal_id, by, valid_from=valid_from)
 
     def reject(self, proposal_id: str, by: str, note: str) -> Proposal:
@@ -184,6 +194,32 @@ class FolioGraph:
 
     def pending(self) -> list[Proposal]:
         return self.backend.proposals("pending")
+
+    def blockers(self, node_id: str) -> list[str]:
+        """The live model nodes that name ``node_id`` directly. A report never blocks: it keeps
+        its last values, and its editions read the graph at their own time."""
+        now = self.graph.clock()
+        node = self.backend.open_version("nodes", node_id)
+        ids = {e.from_id for e in self.backend.edges(now, now, to_id=node_id)
+               if e.kind != "joins_to"}
+        named = {n.id for n in self.backend.nodes(now, now, ids=sorted(ids))
+                 if n.kind in ("Dataset", "Field", "Relationship", "MetricBinding")}
+        if node is not None and node.kind == "Field":
+            dataset, column = node.payload["dataset"], node.payload["column"]
+            twins = any(n.id != node_id and n.payload["dataset"] == dataset
+                        and n.payload["column"] == column and n.payload.get("expression") is None
+                        for n in self.backend.nodes(now, now, kind="Field"))
+            for n in self.backend.nodes(now, now, kind="Dataset"):
+                if n.id == dataset and n.payload["time_field"] == node.payload["name"]:
+                    named.add(n.id)
+            if node.payload.get("expression") is None and not twins:
+                for n in self.backend.nodes(now, now, kind="Relationship"):
+                    p = n.payload
+                    if (p["from_dataset"] == dataset and column in p["from_columns"]) or (
+                        p["to_dataset"] == dataset and column in p["to_columns"]
+                    ):
+                        named.add(n.id)
+        return sorted(named)
 
     # Reads ---------------------------------------------------------------------------
 

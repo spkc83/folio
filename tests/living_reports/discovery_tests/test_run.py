@@ -67,8 +67,8 @@ def test_rerun_skips_live_equal_nodes_and_pending_duplicates(empty_store, draft)
     assert base_ids <= set(run2.skipped)
     assert {"fraud_loss", "fraud_rate", "order_count", "dealer_count"} <= set(run2.skipped)
     again = [p for p in empty_store.graph.pending() if p.change.id == "orders_dealer"]
-    assert len(again) == 1 and again[0].reason == f"discovery:{run2.id}"
-    assert len(empty_store.graph.pending()) == 1 + 4
+    assert again == [] and run2.rejected_before == ["orders_dealer"]
+    assert len(empty_store.graph.pending()) == 4
 
 
 def test_list_pending_views(empty_store, draft):

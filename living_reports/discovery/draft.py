@@ -4,6 +4,8 @@ The model sees the catalog (names, types, counts, a few samples), never the data
 name it can write is an enum of catalog members, so a constrained decoder cannot invent
 one. The enums are capped, so a wide catalog still gives a small grammar.
 """
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from living_reports.discovery.candidates import RelationshipCandidate
@@ -54,6 +56,7 @@ class DraftMetric(_Strict):
     field: str | None = None
     dataset: str | None = None
     filter: FilterSpec | None = None
+    better: Literal["higher", "lower"] | None = None
 
     @model_validator(mode="after")
     def _needs_input(self) -> "DraftMetric":

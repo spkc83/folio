@@ -146,7 +146,7 @@ def test_a_confirmed_change_to_a_live_node_runs_the_graph_follow_up(empty_store,
     from living_reports.reports import changes
 
     confirm_proposals(None, "omar", empty_store)
-    draft.metrics[0].label = "Total fraud loss"  # fraud_loss, now a change to a live node
+    draft.metrics[0].better = "lower"  # fills an empty value of the live fraud_loss
     discover("test", context(empty_store), draft=draft)
     seen = []
     monkeypatch.setattr(changes, "apply_confirmed",
@@ -154,7 +154,7 @@ def test_a_confirmed_change_to_a_live_node_runs_the_graph_follow_up(empty_store,
     pid = pid_of(empty_store, "fraud_loss")
     assert confirm_proposals([pid], "omar", empty_store).failed == []
     assert seen == [(pid, "test", True)]
-    assert empty_store.graph.model().metric("fraud_loss").label == "Total fraud loss"
+    assert empty_store.graph.model().metric("fraud_loss").better == "lower"
 
 
 def test_a_new_node_needs_no_report_refresh(empty_store, run, monkeypatch):

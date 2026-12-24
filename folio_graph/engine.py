@@ -21,6 +21,7 @@ from folio_graph.model import (
     Node,
     NodeChange,
     Proposal,
+    RetireChange,
 )
 from folio_graph.registry import Registry
 from folio_graph.slice import GraphSlice
@@ -63,12 +64,22 @@ class Graph:
 
     # Changes -------------------------------------------------------------------------
 
-    def propose(self, change: NodeChange | EdgeChange, by: str, reason: str) -> Proposal:
+    def propose(
+        self, change: NodeChange | EdgeChange | RetireChange, by: str, reason: str
+    ) -> Proposal:
         """Validate a change now and keep it as a candidate. A candidate changes no read."""
         now = self.clock()
-        if isinstance(change, NodeChange):
+        candidate: Node | Edge | None = None
+        base = None
+        if isinstance(change, NodeChange | RetireChange):
+            live = self.backend.open_version("nodes", change.id)
+            base = live.version if live is not None else 0
+        if isinstance(change, RetireChange):
+            if live is None or live.kind != change.kind:
+                raise GraphError(f"{change.id} is not live")
+        elif isinstance(change, NodeChange):
             change = change.model_copy(update={"payload": self.registry.validate(change)})
-            candidate: Node | Edge = Node(
+            candidate = Node(
                 change.id, change.kind, change.payload, "candidate", 0, now, None, now, None
             )
         else:
@@ -93,23 +104,30 @@ class Graph:
             reason=reason,
             proposed_by=by,
             created_at=now,
+            base_version=base,
         )
         with self.backend.transaction() as w:
             w.save_proposal(proposal)
-            w.insert(candidate, proposal=proposal.id)
+            if candidate is not None:
+                w.insert(candidate, proposal=proposal.id)
         return proposal
 
     def confirm(self, proposal_id: str, by: str, valid_from: datetime | None = None) -> Node | Edge:
         proposal = self._pending(proposal_id)
         now = self.clock()
         with self.backend.transaction() as w:
-            entity = self._write(w, proposal.change, valid_from or now, now)
+            if isinstance(proposal.change, RetireChange):
+                entity = self.backend.open_version("nodes", proposal.change.id)
+                self.retire(proposal.change.id, by, valid_to=valid_from)
+            else:
+                entity = self._write(w, proposal.change, valid_from or now, now)
             w.close_candidate(proposal.id, now)
             confirmed = proposal.model_copy(
                 update={"status": "confirmed", "decided_by": by, "decided_at": now}
             )
             w.save_proposal(confirmed)
-        self.emit("confirm", {"proposal": confirmed, "entity": entity})
+        if not isinstance(proposal.change, RetireChange):  # ``retire`` tells its own listeners
+            self.emit("confirm", {"proposal": confirmed, "entity": entity})
         return entity
 
     def reject(self, proposal_id: str, by: str, note: str) -> Proposal:

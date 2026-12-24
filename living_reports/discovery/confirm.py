@@ -10,6 +10,7 @@ import re
 from pydantic import BaseModel
 
 from folio_graph import GraphError, Node, NodeChange, Proposal
+from living_reports.discovery.merge import RENAMED
 from living_reports.discovery.run import KIND_ORDER, is_model_proposal, order_key, run_id_of
 from living_reports.reports import changes
 from living_reports.reports.lineage import OWN, proposers_of, record
@@ -123,7 +124,7 @@ def rename_proposal(pid: str, label: str, by: str, store: Store) -> Proposal:
         raise GraphError("This proposal is already closed.")
     change = old.change.model_copy(update={"payload": {**old.change.payload, "label": label}})
     with store.transaction():
-        fg.reject(pid, by, f"renamed to {label}")
+        fg.reject(pid, by, f"{RENAMED}{label}")
         lineage = proposers_of(store, old)
         reason = f"{_base(old.reason)} (renamed by {by}; proposed by {lineage[0]})"
         new = fg.propose(change, by, reason)
