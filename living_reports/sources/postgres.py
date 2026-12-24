@@ -23,6 +23,7 @@ from living_reports.sources.base import (
     ColumnInfo,
     ForeignKey,
     SourceError,
+    SourceMismatch,
     SourceTimeout,
     TableInfo,
     capped,
@@ -130,7 +131,8 @@ class PostgresSource:
     def _error(self, error: psycopg.Error) -> SourceError:
         diag = getattr(error, "diag", None)
         message = getattr(diag, "message_primary", None) or type(error).__name__
-        return SourceError(f"{self.id}: {message}")
+        missing = isinstance(error, errors.UndefinedTable | errors.UndefinedColumn)
+        return (SourceMismatch if missing else SourceError)(f"{self.id}: {message}")
 
     def run(
         self,

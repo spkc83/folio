@@ -2,9 +2,13 @@
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from living_reports.api.app import create_app
 from living_reports.config import get_settings
+from living_reports.demos import foreign_model, get_demo
 from living_reports.demos.switch import DATASETS, DemoSwitchError, datasets, switch_demo
+from living_reports.semantic.demo import seed_demo
 from living_reports.sources.build import demo_moment
 from living_reports.sources.registry import reset_sources, sources
 from living_reports.store import get_store, reset_store
@@ -54,3 +58,19 @@ def test_only_the_generated_demos_are_offered(retail):
     assert datasets()[0] == {"name": "retail", "title": "Retail sales"}
     with pytest.raises(DemoSwitchError):
         switch_demo("orders")
+
+
+def test_a_store_with_the_model_of_other_data_is_reported(retail, caplog):
+    # The orders test model was once seeded into the retail folder; each question then failed.
+    seed_demo(retail.graph)
+    with TestClient(create_app()):
+        pass
+    assert "The data folder of the retail demo holds a model of other data (dealers, orders)" in caplog.text
+    with pytest.raises(DemoSwitchError, match="model of other data"):
+        switch_demo("retail")
+
+
+@pytest.mark.parametrize("name", DATASETS)
+def test_the_own_model_of_a_demo_is_never_foreign(retail, name):
+    get_demo(name).seed(retail.graph)
+    assert foreign_model(get_demo(name), retail.graph) is None

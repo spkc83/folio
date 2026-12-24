@@ -24,7 +24,7 @@ from living_reports.api import (
 )
 from living_reports.config import get_settings
 from living_reports.context.sync import sync_all
-from living_reports.demos import get_demo
+from living_reports.demos import foreign_model, get_demo
 from living_reports.fixtures import fraud_overview
 from living_reports.harness import decide
 from living_reports.reports.signoff import Conflict, Forbidden
@@ -52,7 +52,10 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     # The demo model and its source come together. Without the demo source, the model
     # comes from discovery and confirmation (the model page).
     if demo_available():
-        get_demo().seed(store.graph)
+        demo = get_demo()
+        demo.seed(store.graph)
+        if reason := foreign_model(demo, store.graph):
+            log.error(reason)
         # Build the demo source before the first request, at the moment it last reached.
         try:
             await asyncio.to_thread(build_demo_source, demo_moment(store) or 1)

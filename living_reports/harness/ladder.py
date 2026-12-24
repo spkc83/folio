@@ -235,8 +235,8 @@ def _first_rung(
         ctx.routes.append(routed.route)
     except ModelUnavailable:
         return "small_spec", AskResult(kind="failed", message=UNAVAILABLE, cost=_cost(ctx))
-    except SourceError:
-        return "small_spec", _source_down(ctx)
+    except SourceError as error:
+        return "small_spec", _source_down(ctx, error)
     except (InvalidModelOutput, ValueError):
         return "small_spec", None
     if routed.doubt and get_settings().frontier_model:
@@ -252,8 +252,8 @@ def _first_rung(
             return "code_mode", _code_answer(question, routed, ctx)
         except ModelUnavailable:
             return "code_mode", AskResult(kind="failed", message=UNAVAILABLE, cost=_cost(ctx))
-        except SourceError:
-            return "code_mode", _source_down(ctx)
+        except SourceError as error:
+            return "code_mode", _source_down(ctx, error)
         except (InvalidModelOutput, ValueError):
             return "code_mode", None
     # With a larger model to ask, failed drafts escalate; the code-only text is for the last rung.
@@ -268,8 +268,8 @@ def run_ladder(
 ) -> LadderResult:
     try:
         key = _key(question, ctx, selection)
-    except SourceError:
-        return LadderResult(answer=_source_down(ctx), rung="small_spec", attempts=["small_spec"])
+    except SourceError as error:
+        return LadderResult(answer=_source_down(ctx, error), rung="small_spec", attempts=["small_spec"])
     if report_id is None and (hit := _cached(key, ctx)):
         progress.step(ctx.turn_id, "cache")
         return LadderResult(answer=hit, rung="cache", attempts=["cache"])

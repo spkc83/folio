@@ -325,6 +325,15 @@ def test_ask_fails_cleanly_when_the_source_is_down(ctx, fake_llm, monkeypatch):
     assert r.message == "The data source duckdb_demo is not available."
 
 
+def test_a_missing_table_is_a_model_problem_not_an_outage(ctx, fake_llm):
+    graph = ctx.store.graph
+    node = graph.slice().node("orders")
+    graph.put("orders", "Dataset", {**node.payload, "table": "main.gone"}, reason="test")
+    fake_llm.push(routed(query=LOSS_BY_CHANNEL), WORDS)
+    r = answer("Where is the loss?", None, ctx)
+    assert r.kind == "failed" and r.message.startswith("The model does not match the data in duckdb_demo.")
+
+
 def test_explore_fails_cleanly_when_the_source_is_down(ctx, fake_llm, monkeypatch):
     from living_reports.harness.builder import explore
     from living_reports.sources import DuckDBSource, SourceError

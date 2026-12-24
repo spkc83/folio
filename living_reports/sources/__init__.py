@@ -8,6 +8,7 @@ from living_reports.sources.base import (
     ForeignKey,
     Source,
     SourceError,
+    SourceMismatch,
     SourceTimeout,
     TableInfo,
     data_time_of,

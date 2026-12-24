@@ -261,7 +261,9 @@ Example of `LR_SOURCES`:
  "shop": {"kind": "duckdb", "files": {"sales": "data/sales.parquet"}}}
 ```
 
-`GET /api/health` checks each source. If a source cannot answer, the health check answers 503 and gives a short reason without the DSN. A question on that source fails with the message "The data source warehouse is not available."
+`GET /api/health` checks each source. If a source cannot answer, the health check answers 503 and gives a short reason without the DSN. A question on that source fails with the message "The data source warehouse is not available." If the source answers but has no table or column that the model uses, the message is "The model does not match the data in warehouse. An owner can select Check for changes on the model page."
+
+Each demo has its own data folder. If the folder of a demo holds the model of other data, Folio writes an error to the log at the start, and the demo selector refuses that demo. To correct this, stop Folio, move the `app.sqlite` files of that folder away, and start Folio again.
 
 With `LR_DEMO=orders` and no `LR_SOURCE_PATH`, the API seeds no demo model. The model then comes from discovery or from an import (section "The model page").
 

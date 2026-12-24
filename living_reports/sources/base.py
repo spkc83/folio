@@ -22,6 +22,10 @@ class SourceError(Exception):
     """A source cannot answer. The text never holds a path, a DSN, or a password."""
 
 
+class SourceMismatch(SourceError):
+    """The source answers, but it has no such table or column: the model is out of date."""
+
+
 class SourceTimeout(SourceError):
     def __init__(self, source_id: str, timeout_s: float):
         super().__init__(f"{source_id} did not answer within {timeout_s:g} s")

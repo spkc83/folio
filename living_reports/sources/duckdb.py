@@ -29,6 +29,7 @@ from living_reports.sources.base import (
     ColumnInfo,
     ForeignKey,
     SourceError,
+    SourceMismatch,
     SourceTimeout,
     TableInfo,
     capped,
@@ -147,6 +148,8 @@ class DuckDBSource:
             if isinstance(error, duckdb.IOException | duckdb.PermissionException):
                 # Their text names a file path.
                 raise SourceError(f"{self.id}: {type(error).__name__}") from None
+            if isinstance(error, duckdb.CatalogException | duckdb.BinderException):
+                raise SourceMismatch(str(error)) from error
             raise SourceError(str(error)) from error
         finally:
             timer.cancel()

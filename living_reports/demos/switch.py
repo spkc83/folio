@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 from living_reports.config import Settings, get_settings
-from living_reports.demos import get_demo
+from living_reports.demos import foreign_model, get_demo
 
 DATASETS = ("retail", "fraud", "hr")
 _lock = threading.Lock()
@@ -50,6 +50,9 @@ def switch_demo(name: str) -> None:
         if not _own_folder(target):
             raise DemoSwitchError("This deployment uses one fixed dataset.")
         store = get_store(target)
-        get_demo(name).seed(store.graph)
+        demo = get_demo(name)
+        demo.seed(store.graph)
+        if reason := foreign_model(demo, store.graph):
+            raise DemoSwitchError(reason)
         build_demo_source(demo_moment(store) or 1, target)
         os.environ["LR_DEMO"] = name

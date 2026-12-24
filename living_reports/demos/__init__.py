@@ -76,6 +76,19 @@ def moment_tables(folder: Path, moment: int, fact: str, time_field: str, held: s
     return {fact: sql, **{d: f"SELECT * FROM {parquet(folder, d)}" for d in dims}}
 
 
+def foreign_model(demo: Demo, graph, source_id: str = "duckdb_demo") -> str | None:
+    """Why the model in the store cannot be this demo's model, or ``None``.
+
+    A seed never replaces a model, so a store that holds another demo's model fails on each
+    question. A person can add or retire datasets, so only a model with none of them counts.
+    """
+    live = {n.id for n in graph.slice().nodes("Dataset") if n.payload["source_id"] == source_id}
+    if not live or live & demo.keys.keys():
+        return None
+    return (f"The data folder of the {demo.name} demo holds a model of other data "
+            f"({', '.join(sorted(live))}). Move its app.sqlite files away and start Folio again.")
+
+
 def get_demo(name: DemoName | None = None) -> Demo:
     from importlib import import_module
 

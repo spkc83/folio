@@ -52,7 +52,7 @@ from living_reports.reports.payload import Period, data_end, period_label, perio
 from living_reports.reports.store import ReportStore, StoredReport, report_node
 from living_reports.semantic.graph import FolioGraph
 from living_reports.semantic.model import SemanticModel
-from living_reports.sources import SourceError, rows_of
+from living_reports.sources import SourceError, SourceMismatch, rows_of
 from living_reports.sources.registry import source_for
 from living_reports.spec.models import (
     VIEW_FOR_OBJECTIVE,
@@ -960,8 +960,13 @@ def _finish(ctx: AskContext, **kw: Any) -> AskResult:
     return AskResult(cost=_cost(ctx), **kw)
 
 
-def _source_down(ctx: AskContext) -> AskResult:
-    return _finish(ctx, kind="failed", message=f"The data source {ctx.source_id} is not available.")
+def _source_down(ctx: AskContext, error: SourceError | None = None) -> AskResult:
+    """``error`` comes from a query that Folio compiled, so a missing table is the model's."""
+    message = f"The data source {ctx.source_id} is not available."
+    if isinstance(error, SourceMismatch):
+        message = (f"The model does not match the data in {ctx.source_id}. "
+                   "An owner can select Check for changes on the model page.")
+    return _finish(ctx, kind="failed", message=message)
 
 
 def _cost(ctx: AskContext) -> TurnCost:
@@ -984,9 +989,9 @@ def answer(
         return _answer(question, report_id, ctx, choice, objective, routed, selection, code_fallback)
     except ModelUnavailable:
         return _finish(ctx, kind="failed", message=UNAVAILABLE)
-    except SourceError:
+    except SourceError as error:
         log.exception("The source %s did not answer", ctx.source_id)
-        return _source_down(ctx)
+        return _source_down(ctx, error)
     except OutOfScope as error:
         return _finish(
             ctx, kind="out_of_scope", message=error.reason, detail=error.detail, can_explore=True
