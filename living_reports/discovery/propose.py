@@ -30,6 +30,8 @@ from living_reports.semantic.kinds import (
 from living_reports.semantic.model import default_label
 from living_reports.sources.base import Catalog, TableInfo
 
+# From dataset, to dataset, from columns, to columns.
+JoinEnds = tuple[str, str, tuple[str, ...], tuple[str, ...]]
 MAX_TABLES_SETTING = "LR_DISCOVERY_MAX_TABLES"
 # A draft of 20 tables with synonyms and ratios is longer than one answer's usual cap.
 MAX_DRAFT_TOKENS = 6144
@@ -222,6 +224,37 @@ def draft_catalog(
     return (drafts[0][1] if len(drafts) == 1 else _merge_drafts(drafts, candidates)), dropped
 
 
+def with_left_out_joins(
+    draft: DiscoveryDraft, candidates: list[RelationshipCandidate],
+    live: list[RelationshipPayload],
+) -> tuple[DiscoveryDraft, set[JoinEnds]]:
+    """The draft with each candidate that the model left out, and the ends of those joins.
+
+    A small model skips joins that the data proves. The probe is stricter with these: see
+    ``probe_changes``. A join that the draft or the live model has, in either direction, is
+    not left out.
+    """
+    def pair(r) -> frozenset:
+        return frozenset({(r.from_dataset, tuple(r.from_columns)), (r.to_dataset, tuple(r.to_columns))})
+
+    chosen = {d.name for d in draft.datasets}
+    known = {pair(r) for r in (*draft.relationships, *live)}
+    used = {x.name for x in (*draft.metrics, *draft.ratios)}
+    added = []
+    for c in candidates:
+        if pair(c) in known or not chosen.issuperset((c.from_dataset, c.to_dataset)):
+            continue
+        known.add(pair(c))
+        name = c.name if c.name not in used else f"{c.name}_{'_'.join(c.from_columns)}"
+        added.append(DraftRelationship(**c.model_dump(exclude={"name", "origin"}), name=name))
+    return (draft.model_copy(update={"relationships": [*draft.relationships, *added]}),
+            {join_ends(r) for r in added})
+
+
+def join_ends(r: DraftRelationship | RelationshipPayload) -> JoinEnds:
+    return r.from_dataset, r.to_dataset, tuple(r.from_columns), tuple(r.to_columns)
+
+
 def _with_roles(
     joins: list[RelationshipPayload], live: list[RelationshipPayload]
 ) -> list[RelationshipPayload]:
@@ -232,14 +265,10 @@ def _with_roles(
     ``sales_stores_ship``), and a plain question about stores never uses the ship store.
     ``live`` holds the confirmed joins, which keep their names.
     """
-    def ends(r: RelationshipPayload) -> tuple:
-        return r.from_dataset, r.to_dataset, tuple(r.from_columns), tuple(r.to_columns)
-
-    known = {ends(r): r for r in live}
-    every = {**{ends(r): r for r in joins}, **known}
+    every = {join_ends(r): r for r in (*joins, *live)}
     out = []
     for r in joins:
-        pair = [x for x in every.values() if ends(x)[:2] == ends(r)[:2]]
+        pair = [x for x in every.values() if join_ends(x)[:2] == join_ends(r)[:2]]
         role = join_role(r.from_columns, r.to_dataset, r.to_columns)
         if len(pair) > 1 and role is not None:
             plain = min((x.name for x in pair
@@ -393,7 +422,7 @@ def to_changes(
         except ValidationError as error:
             drop(r.name, "Relationship", _first_error(error))
             continue
-        ends = (r.from_dataset, r.to_dataset, tuple(r.from_columns), tuple(r.to_columns))
+        ends = join_ends(r)
         if ends in joins:
             drop(r.name, "Relationship", f"the same join as {joins[ends].name}")
         else:

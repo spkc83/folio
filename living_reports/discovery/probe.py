@@ -40,6 +40,8 @@ class Probe(BaseModel):
     status: Literal["pass", "fail"]
     detail: str
     value: str | None = None
+    # The share of the many side's keys that the one side holds. None: not measured.
+    match: float | None = None
     sql: str
 
 
@@ -137,8 +139,9 @@ def probe_relationship(rel: RelationshipPayload, model: SemanticModel, source: S
     """The ``to`` side is unique, and it holds the values of the ``from`` side."""
     keys = f"{rel.to_dataset}.{','.join(rel.to_columns)}"
 
-    def fail(detail: str, sql: str = "") -> Probe:
-        return Probe(target=rel.name, kind="uniqueness", status="fail", detail=detail, sql=sql)
+    def fail(detail: str, sql: str = "", match: float | None = None) -> Probe:
+        return Probe(target=rel.name, kind="uniqueness", status="fail", detail=detail, sql=sql,
+                     match=match)
 
     try:
         sql = _uniqueness_sql(rel, model, source.dialect)
@@ -158,9 +161,9 @@ def probe_relationship(rel: RelationshipPayload, model: SemanticModel, source: S
     detail = f"{keys} is unique over {n:,} rows"
     many = f"{rel.from_dataset}.{','.join(rel.from_columns)}"
 
-    def passed(text: str) -> Probe:
+    def passed(text: str, match: float | None = None) -> Probe:
         return Probe(target=rel.name, kind="uniqueness", status="pass",
-                     detail=f"{detail}; {text}", sql=sql)
+                     detail=f"{detail}; {text}", sql=sql, match=match)
 
     try:
         values, matched = rows_of(
@@ -175,11 +178,12 @@ def probe_relationship(rel: RelationshipPayload, model: SemanticModel, source: S
     # Rounded down, so 99.9% never reads as a full match.
     share = f"{100 * matched // values}% of {many} match"
     if matched < MATCH_MIN * values:
-        return fail(f"{detail}, but only {share} ({matched:,} of {values:,} values)", sql)
+        return fail(f"{detail}, but only {share} ({matched:,} of {values:,} values)", sql,
+                    matched / values)
     if matched < MATCH_GOOD * values:
         return passed(f"{share}. Warning: {values - matched:,} of {values:,} values of {many} "
-                      f"are not in {rel.to_dataset}.")
-    return passed(share)
+                      f"are not in {rel.to_dataset}.", matched / values)
+    return passed(share, matched / values)
 
 
 def probe_metric(metric_id: str, model: SemanticModel, source: Source) -> Probe:
@@ -204,17 +208,27 @@ def probe_metric(metric_id: str, model: SemanticModel, source: Source) -> Probe:
 
 
 def probe_changes(
-    changes: list[NodeChange], model: SemanticModel, source: Source
+    changes: list[NodeChange], model: SemanticModel, source: Source,
+    by_code: set[str] | None = None,
 ) -> dict[str, Probe]:
     """A probe per relationship and metric change, keyed by change id.
 
     Metrics are probed on the model without the relationships that failed, so a metric
     that needs a failed relationship fails with "No join path". A ratio fails with its parts.
+    ``by_code`` holds the relationships that no model proposed. Their only evidence is the
+    data, so a match below ``MATCH_GOOD``, or none measured, is a failure and not a warning.
     """
     probes: dict[str, Probe] = {}
     for c in changes:
         if c.kind == "Relationship":
-            probes[c.id] = probe_relationship(RelationshipPayload(**c.payload), model, source)
+            probe = probe_relationship(RelationshipPayload(**c.payload), model, source)
+            if c.id in (by_code or ()) and probe.status == "pass":
+                good = probe.match is not None and probe.match >= MATCH_GOOD
+                probe = probe.model_copy(update={
+                    "status": "pass" if good else "fail",
+                    "detail": f"{probe.detail}. The model left out this join; Folio added it."
+                    if good else probe.detail})
+            probes[c.id] = probe
     failed = {k for k, p in probes.items() if p.status == "fail"}
     if failed:
         model = model.model_copy(

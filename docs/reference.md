@@ -306,7 +306,9 @@ If you run discovery again, Folio keeps what a person confirmed. The rules are:
 
 **Source with many tables.** One model call reads at most 20 tables. Folio puts tables that join in the same call, and it makes the joins between two calls from the names and keys. A run reads at most `LR_DISCOVERY_MAX_TABLES` tables (default 100). It takes tables with joins first, then the largest tables. The run lists each table that it did not read.
 
-**Joins that discovery cannot find.** A model can leave out a join. This occurs most often when the two column names have no word in common. Example: `shipments.consignee` holds customer ids. Values that match by chance also pass the probe. Read each join before you confirm it.
+**Joins that the model leaves out.** Folio adds a join that the model left out when the names match, the key is unique, and at least 95% of the values match. The probe then says "The model left out this join; Folio added it."
+
+**Joins that discovery cannot find.** Discovery can miss a join when the two column names have no word in common. Example: `shipments.consignee` holds customer ids. Values that match by chance also pass the probe. Read each join before you confirm it.
 
 ### Check a source for changes
 

@@ -15,8 +15,11 @@ from living_reports.discovery.preview import model_from_changes
 from living_reports.discovery.probe import Probe, measure_keys, probe_changes
 from living_reports.discovery.propose import (
     Dropped,
+    JoinEnds,
     draft_catalog,
+    join_ends,
     to_changes,
+    with_left_out_joins,
     with_relationship_keys,
 )
 from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
@@ -74,16 +77,19 @@ def discover(
     catalog = fresh_catalog(source)
     if not dataset_tables(catalog):
         raise ValueError(f"{source_id} has no table with a column that Folio can read.")
+    live = ctx.store.graph.slice()
+    joins = [RelationshipPayload(**n.payload) for n in live.nodes("Relationship")]
     skipped: list[Dropped] = []
+    added: set[JoinEnds] = set()
     if draft is None:
         catalog = measure_keys(catalog, source)
-        draft, skipped = draft_catalog(catalog, relationship_candidates(catalog), ctx.tier,
-                                       ctx.turn_id, get_settings().discovery_max_tables)
+        candidates = relationship_candidates(catalog)
+        draft, skipped = draft_catalog(catalog, candidates, ctx.tier, ctx.turn_id,
+                                       get_settings().discovery_max_tables)
+        draft, added = with_left_out_joins(draft, candidates, joins)
     payload = SourcePayload(
         name=source_id, dialect=source.dialect, supports_as_of=source.supports_as_of
     )
-    live = ctx.store.graph.slice()
-    joins = [RelationshipPayload(**n.payload) for n in live.nodes("Relationship")]
     changes, dropped = to_changes(draft, catalog, payload, joins)
     # A ratio names no dataset, so one whose metric belongs to another source is found here.
     changes, foreign = _keep_to_source(changes, source_id, live)
@@ -94,7 +100,7 @@ def discover(
                 for k, part in lost.items()]
     return propose_changes([c for c in changes if c.id not in lost], source_id, ctx, by=by,
                            reason_prefix="discovery", dropped=[*skipped, *dropped, *foreign],
-                           include_rejected=include_rejected)
+                           include_rejected=include_rejected, by_code=added)
 
 
 def propose_changes(
@@ -108,13 +114,15 @@ def propose_changes(
     note: str = "",
     unstated: dict[str, set[str]] | None = None,
     include_rejected: bool = False,
+    by_code: set[JoinEnds] | None = None,
 ) -> DiscoveryRun:
     """Probe ``changes`` on the source, drop the failures, and propose the rest.
 
     Each change is merged with the live node first, so a confirmed meaning stays (see
     ``discovery.merge``). ``unstated`` is for a document: the keys that it does not state, by
     change id. A change that alters nothing, or that a pending proposal already holds, is
-    skipped, and so is one that a person rejected before. One transaction writes the
+    skipped, and so is one that a person rejected before. ``by_code`` holds the joins that the
+    model left out: a poor match is not reported, because nobody asked for that join. One transaction writes the
     proposals, probes, and the run.
     """
     # findings imports discovery.merge, so this import waits for a call.
@@ -149,12 +157,15 @@ def propose_changes(
     changes = merged
     known = fg.model() if live.node(source_id) is not None else None
     claimed = with_relationship_keys(changes)
-    probes = probe_changes(claimed, model_from_changes(claimed, known), source)
+    extra = {c.id for c in changes if c.kind == "Relationship"
+             and join_ends(RelationshipPayload(**c.payload)) in (by_code or set())}
+    probes = probe_changes(claimed, model_from_changes(claimed, known), source, extra)
     kinds = {c.id: c.kind for c in changes}
     failed = {k: p for k, p in probes.items() if p.status == "fail"}
     dropped = [
         *dropped,
-        *(Dropped(name=k, kind=kinds[k], reason=p.detail) for k, p in failed.items()),
+        *(Dropped(name=k, kind=kinds[k], reason=p.detail) for k, p in failed.items()
+          if k not in extra or p.match is None),
     ]
     final = with_relationship_keys([c for c in changes if c.id not in failed])
     run = DiscoveryRun(

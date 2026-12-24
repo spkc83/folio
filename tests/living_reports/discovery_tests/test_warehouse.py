@@ -34,7 +34,7 @@ TABLES = {
 CANDIDATE = re.compile(r"^- (\w+)\.(\w+) -> (\w+)\.(\w+) \(", re.M)
 
 
-def _stand_in(calls):
+def _stand_in(calls, joins=True):
     def generate(prompt, **kwargs):
         schema = kwargs["json_schema"]
         names = schema["properties"]["datasets"]["items"]["properties"]["name"]["enum"]
@@ -45,7 +45,7 @@ def _stand_in(calls):
             "relationships": [
                 {"name": f"j{i}", "from_dataset": a, "to_dataset": b, "from_columns": [x],
                  "to_columns": [y], "confidence": 0.5}
-                for i, (a, x, b, y) in enumerate(CANDIDATE.findall(prompt))],
+                for i, (a, x, b, y) in enumerate(CANDIDATE.findall(prompt) if joins else [])],
             "metrics": [
                 {"name": "revenue", "label": "Revenue", "format": "currency", "agg": "sum",
                  "field": "sales.amount", "better": "higher"},
@@ -113,3 +113,36 @@ def test_discovery_on_a_warehouse_without_keys(warehouse, monkeypatch):
         "SELECT store_id, sum(amount) AS v FROM main.sales GROUP BY 1 ORDER BY 1 LIMIT 3")
     assert [(r[0], float(r[1])) for r in run_query(q, "test", warehouse).rows] == [
         (a, float(b)) for a, b in zip(*(c.to_pylist() for c in direct.columns))]
+
+
+def test_a_join_that_the_model_left_out_is_proposed_when_the_data_proves_it(warehouse, monkeypatch):
+    from living_reports.harness import llm
+
+    monkeypatch.setattr(llm, "_generate", _stand_in([], joins=False))
+    run = discover("test", context(warehouse))
+    joins = {p.change.payload["from_columns"][0]: p for p in warehouse.graph.pending()
+             if p.change.kind == "Relationship"}
+    # promo_id matches for 80% and region_id for 0%: with no model behind them, neither is proposed.
+    assert set(joins) == {"store_id", "ship_store_id", "product_id"}
+    assert joins["ship_store_id"].change.payload["role"] == "ship"
+    detail, = warehouse.row("SELECT json_extract(payload, '$.detail') FROM discovery_probes "
+                            "WHERE proposal_id = ?", (joins["store_id"].id,))
+    assert detail == ("stores.store_id is unique over 120 rows; 100% of sales.store_id match. "
+                      "The model left out this join; Folio added it.")
+    assert run.dropped == []
+    assert confirm_proposals(None, "omar", warehouse).failed == []
+
+    again = discover("test", context(warehouse))
+    assert again.proposal_ids == [] and again.dropped == []
+
+
+def test_a_rejected_join_is_not_added_again(warehouse, monkeypatch):
+    from living_reports.harness import llm
+
+    monkeypatch.setattr(llm, "_generate", _stand_in([], joins=False))
+    discover("test", context(warehouse))
+    join = next(p for p in warehouse.graph.pending() if p.change.id == "sales_products")
+    warehouse.graph.reject(join.id, "omar", "no")
+    confirm_proposals(None, "omar", warehouse)
+    run = discover("test", context(warehouse))
+    assert run.proposal_ids == [] and run.rejected_before == ["sales_products"]

@@ -10,6 +10,7 @@ This release makes the semantic model easier to build on an unfamiliar database 
 - Retire: a field, a dataset, a join, or a metric can leave the model through a proposal. Old report editions still reproduce.
 - Discovery finds keys that the database does not declare, with an exact count.
 - Discovery checks that the values of a join match. It drops a join below 50% and warns below 95%.
+- Discovery adds a join that the model left out, if at least 95% of its values match.
 - Discovery finds a second join to the same table, for example `ship_store_id` and `store_id`.
 - Discovery reads up to `LR_DISCOVERY_MAX_TABLES` tables (default 100), 20 for each model call.
 - Discovery proposes ratios, a better direction, field synonyms, and dataset descriptions. It reads the comments of the database.
