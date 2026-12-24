@@ -14,7 +14,8 @@ Folio runs on generated demo data. It is a project to learn from and to experime
 - **Ask a follow-up.** Chips under each section suggest the next view, such as "By Region" or "Electronics by Brand".
 - **Edit and publish.** Change a chip, shorten a section, or edit the words. An owner publishes a checked edition, and its questions become certified questions on the home page.
 - **Follow the data.** Load the next data snapshot. Folio checks each claim again and marks the claims that are no longer true.
-- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension.
+- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension. A rerun keeps your labels, targets, and formulas.
+- **Keep the model current.** Select **Check for changes** to find new, renamed, and removed columns and tables. Example: a load renames `revenue` to `net_revenue`. You approve one change, and the metric and its reports keep working.
 
 ## Quick start
 
@@ -89,6 +90,8 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | `LR_JUDGE_FLOOR` | `0.5` | Below this probability, the judge rejects a draft |
 | `LR_NARRATE_ATTEMPTS` | `3` | Drafts the model gets before code writes the section. |
 | `LR_VALUE_PICK_MIN` | `0.5` | Below this probability, the decision model's choice of a near filter value counts as "none of these", and Folio asks which value the person means |
+| `LR_SYNC_MINUTES` | `0` | Check each modeled source for changed tables and columns at this interval. 0 is off. The check proposes changes, and an owner approves them. |
+| `LR_DISCOVERY_MAX_TABLES` | `100` | The most tables that one discovery run reads. The run lists each table that it did not read. |
 | `LR_AGENT_LOOP` | `false` | Answer a "why" or multi-step question with the agent loop. See "Agent loop" in the reference. |
 | `LR_AGENT_MAX_COST` | `0.02` | The agent loop stops when the question costs more than this value, in US dollars |
 | `LR_RANK_FOLLOW_UPS` | `false` | Order the follow-up chips with the decision model |

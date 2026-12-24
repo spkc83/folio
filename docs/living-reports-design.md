@@ -253,7 +253,9 @@ The graph also holds lineage: `Report`, `Edition`, and `Thread` nodes, and an ed
 
 ### Engine
 
-The package `folio_graph` is the graph engine. It knows no Folio terms. Each kind declares a Pydantic payload model and its edge rules. The engine rejects a payload that does not validate and an edge that no rule allows. A change starts as a proposal with the status `candidate`. A confirm writes a new version. The engine never overwrites a row.
+The package `folio_graph` is the graph engine. It knows no Folio terms. Each kind declares a Pydantic payload model and its edge rules. The engine rejects a payload that does not validate and an edge that no rule allows. A change starts as a proposal with the status `candidate`. A confirm writes a new version. The engine never overwrites a row. A `RetireChange` is a proposal to end a node. Its confirm closes the validity of the node, and the history stays readable. Folio refuses to retire a node that a live model node uses, and it names those nodes. A report does not block a retire.
+
+Each proposal records the version of the node that it was made from. If the node changed after that, the confirm is refused, because the proposal holds a whole payload and would undo the change.
 
 A reader takes a slice with `as_of(valid_at, known_at)`. The slice has a version stamp: the number of confirmed rows recorded up to `known_at`. Each write adds at least one row, so the stamp grows with each confirm, retire, and supersede.
 
@@ -280,7 +282,7 @@ Some rules need more than one node. The graph checks them when a person confirms
 - A ratio must not refer to itself, directly or through other ratios.
 - A label or a synonym of a metric must point to one metric only. It must not also be the label or a synonym of a dimension, because the router finds a metric by its name. Names compare by their words, with no difference for case or spacing: "Fraud  loss" is the same name as "fraud loss". An empty synonym is not a name.
 
-If the new node breaks a rule, the graph does not write it, and the confirmation fails with a sentence, for example "revenue uses sum on sales.region, a string field". A rule does not run until its nodes are in the graph, so discovery can confirm datasets before their fields. A problem that names only other nodes does not block a change. Two limits: the rules read the model at the time a node starts, so a dated change to one node that breaks another node later is not found. And when the model cannot be read at all (a retired field that a metric still names), the rules do not run. No API path retires a node or dates a change. A query whose time range or grain uses a field that is not a date is out of scope. An Ossie import drops a time dimension that is not a date, and gives the reason. A boolean field cannot be summed: some SQL engines refuse it. Use `count` with a filter.
+If the new node breaks a rule, the graph does not write it, and the confirmation fails with a sentence, for example "revenue uses sum on sales.region, a string field". A rule does not run until its nodes are in the graph, so discovery can confirm datasets before their fields. A problem that names only other nodes does not block a change. Two limits: the rules read the model at the time a node starts, so a dated change to one node that breaks another node later is not found. And when the model cannot be read at all (a retired field that a metric still names), the rules do not run. No API path dates a change. A query whose time range or grain uses a field that is not a date is out of scope. An Ossie import drops a time dimension that is not a date, and gives the reason. A boolean field cannot be summed: some SQL engines refuse it. Use `count` with a filter.
 
 The retail model has three datasets. `sales` (table `main.sales`, time field `sale_date`) holds the sale lines and the metrics, such as `revenue`, `gross_margin`, and `return_rate`. `stores` holds `store_id` and the dimensions `region` and `store_format`. `products` holds `product_id` and the dimensions `category` and `brand`. The relationships `sales_stores` and `sales_products` join `sales` to `stores` and to `products`. The unit tests use a smaller orders model (`LR_DEMO=orders`) with the same shape: one fact dataset and one joined dataset.
 
@@ -297,15 +299,28 @@ Consumers read projections, not raw nodes:
 
 Discovery replaces seed code with a conversation. The package `living_reports/discovery/` turns the catalog of a source into proposals in five steps:
 
-1. **Candidates.** Declared foreign keys give relationships with confidence 1.0. Name matches give relationships with confidence 0.6. A name match needs a unique key on the one side. That key is the primary key, a unique column of the same name, or a unique `id` column of the named table.
-2. **Draft.** The model gets the catalog text and a JSON schema. Each name in the schema is an enum of catalog members. The model returns datasets, a time field, dimensions, relationships, and up to 12 typed metrics.
-3. **Changes.** Code checks each name in the draft against the catalog again, because a provider can ignore the schema. Code makes graph changes in confirmation order: source, datasets, fields, relationships, metrics. An item that fails goes to the dropped list with its reason.
+1. **Candidates.** Declared foreign keys give relationships with confidence 1.0. Equal names give 0.6. A name that ends with the name of the key gives 0.4, for example `ship_store_id` and `store_id`. A name match needs a unique key on the one side. That key is the primary key, a unique column of the same name, or a unique `id` column of the named table. The distinct counts of a catalog are estimates, so `measure_keys` counts each column whose estimate is near the row count. It uses one statement for each table.
+2. **Draft.** The model gets the catalog text and a JSON schema. Each name in the schema is an enum of catalog members. The model returns datasets, a time field, dimensions, field synonyms, relationships, up to 12 typed metrics, and up to 6 ratios. `draft_catalog` groups the tables by their candidates and makes one call for each group of at most 20 tables. It then merges the drafts. If one call gives no valid draft, its tables go to the dropped list and the other drafts stay.
+3. **Changes.** Code checks each name in the draft against the catalog again, because a provider can ignore the schema. Code makes graph changes in confirmation order: source, datasets, fields, relationships, metrics. An item that fails goes to the dropped list with its reason. Code repairs what has no business meaning: a join name that is not an identifier, and a join that starts at its one side.
 4. **Preview.** The projection builds a `SemanticModel` from the changes, over the confirmed model of the source.
-5. **Probes.** A relationship runs one statement that counts the rows and the distinct keys of its one side. A metric compiles and runs once with a limit of one row. Every statement passes the read-only check and runs on the source with a row cap and a timeout. Folio probes each metric without the failed relationships. Thus a metric that needs one fails with "No join path".
+5. **Probes.** A relationship runs one statement that counts the rows and the distinct keys of its one side. A second statement counts the keys of the many side that the one side holds. A metric compiles and runs once with a limit of one row. Every statement passes the read-only check and runs on the source with a row cap and a timeout. Folio probes each metric without the failed relationships. Thus a metric that needs one fails with "No join path".
 
 Before the probes, Folio drops a dataset that is live under another source, and each field, relationship, and metric that uses it. It also drops a change whose id is live as another kind. Folio drops each item that fails its probe. If a relationship joins on columns that are not a declared key, a passed probe adds them to the unique keys of the one side. Each item that passes becomes a proposal with the reason `discovery:<run id>`. The tables `discovery_runs` and `discovery_probes` keep the run and the probe of each proposal. A rerun skips an item when the live node or a pending proposal has the same payload.
 
+**A machine never changes a confirmed meaning.** Before the preview, `discovery/merge.py` puts each drafted item over its live node. The catalog can update a type and the keys. A draft can fill an empty meaning. Every other value stays live. The step `align` runs first: it maps a drafted name to the live name of the same table, column, join, or formula, so a rerun adds nothing twice. Example: the live field `sales.revenue` reads the column `net_revenue`. A draft of `sales.net_revenue` becomes `sales.revenue`, and the merge finds no change. An import uses the same merge, but a value that the document states wins, because a person chose the document.
+
 Example on the retail demo: the probe of `sales_stores` says "stores.store_id is unique over 120 rows", and the probe of `revenue` says "Revenue: $42.4M".
+
+### Source check
+
+The package `living_reports/context/` keeps the graph current. It makes no model call.
+
+1. **Memory.** The table `catalog_memory` holds what Folio saw in each source: tables, columns, statistics, and the times of the first and the last look. The graph alone cannot say which columns a person left out on purpose.
+2. **Findings.** `findings.py` compares the catalog, the memory, and the live graph. Each finding holds every graph change that it needs. A renamed join key changes the field, the relationship, and the key of the dataset. Two findings that change one node become one finding.
+3. **Proposals.** `sync.py` proposes the changes of a finding with one shared reason, `sync:<source>:<run>-<number>`. A confirm or a reject of one proposal decides on all of them in one transaction. The updates run first. Then each node retires when nothing live uses it.
+4. **Follow-up.** The reports that use the changed nodes refresh one time, after the transaction. A report that cannot run keeps its values and goes to the attention list.
+
+Each check starts again from the source. It keeps a proposal that still applies and withdraws one that does not. A withdrawn proposal is not a rejection, so the same change can come back later. The demo control "Load the next data snapshot" uses the same check.
 
 ### Confirmation and certification
 
@@ -315,7 +330,7 @@ An expression metric with `certified` false needs one more step. An owner reads 
 
 ### Ossie mapping
 
-`living_reports/semantic/ossie.py` maps the model to an Apache Ossie 0.2.0.dev0 document and back. Folio does not use the Ossie package; small Pydantic models keep unknown keys.
+`living_reports/semantic/ossie.py` maps the model to an Apache Ossie 0.2.0.dev0 document and back. The import also reads version 0.3: it renames the 0.3 keys (`nonportable_dialects`, `nonportable_extensions`) one time, before validation. Folio does not use the Ossie package; small Pydantic models keep unknown keys.
 
 | Folio | Ossie |
 |---|---|

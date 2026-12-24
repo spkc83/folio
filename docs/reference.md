@@ -279,9 +279,12 @@ The model page (`/model`) turns a source into a semantic model. A person confirm
 4. Read the probe of each item.
 5. Select **Confirm** for one item, or **Confirm all**.
 
-Discovery reads the catalog of the source: tables, columns, types, declared keys, row counts, distinct counts, null rates, and three sample values for each column. The model gets the catalog, never the data. The model proposes datasets, the time field, dimensions, relationships, and up to 12 typed metrics. Folio then checks each item in code:
+Discovery reads the catalog of the source: tables, columns, types, declared keys, row counts, distinct counts, null rates, and the comments of the database, and three sample values for each column. The model gets the catalog, never the full data. The model proposes datasets with a description, the time field, dimensions, field synonyms, relationships, up to 12 typed metrics, and up to 6 ratios of two metrics. It can propose a better direction for a metric. It never proposes a target, because a target is a business decision. Folio then checks each item in code:
 
-- A relationship gets a uniqueness probe on its one side. Example: "stores.store_id is unique over 120 rows". If a key has duplicates, Folio drops the relationship and gives the count of duplicate keys.
+- A relationship must have a unique key on its one side. Example: "stores.store_id is unique over 120 rows". If a key has duplicates, Folio drops the relationship and gives the count of duplicate keys.
+- The values of a relationship must match. Example: "100% of sales.store_id match". Below 50%, Folio drops the relationship. Below 95%, Folio proposes it with a warning. If the count takes more than 20 seconds, the probe says that the values were not checked.
+- If two joins connect the same tables, each join on another name gets a role. Example: `sales.ship_store_id` gives the join `sales_stores_ship`. A question about stores uses the join on `store_id`.
+- If the metric of a ratio fails, the ratio fails too.
 - A metric compiles through the query engine and runs once with a limit of one row. The probe shows the metric label and the value. If the metric needs a dropped relationship, Folio drops the metric too.
 - A column with a type that Folio cannot read (for example `BLOB` or `TIME`) is not proposed. The run lists it as dropped with the reason "unsupported type BLOB".
 
@@ -289,7 +292,42 @@ Each item that passes becomes a proposal. Nothing changes in the model until a p
 
 Discovery never moves a dataset of another source. If `sales` belongs to `duckdb_demo`, a run on a second source drops `sales` and each item that uses it, with the reason "sales belongs to source duckdb_demo".
 
-If you run discovery again, Folio skips an item when the model already has the same definition. It also skips an item that a pending proposal already holds. Folio proposes a rejected item again.
+If you run discovery again, Folio keeps what a person confirmed. The rules are:
+
+- A confirmed label, synonym, definition, format, better direction, target, or formula stays. Example: an owner names `fraud_rate` "Fraud share" and sets the target 0.02. A rerun drafts the label "Fraud rate" and no target. Folio proposes nothing.
+- Discovery can fill an empty value. Example: if `revenue` has no better direction, a rerun can propose "higher".
+- The catalog updates the type and the keys of a table.
+- If the draft has a different formula for a confirmed metric, the page says "The confirmed formula stays for: revenue."
+- If a metric, a join, or a column is in the model under another name, Folio does not add it again.
+- Folio does not propose an item again after a person rejected it. To propose it again, send `include_rejected: true` to `POST /api/model/discover`.
+- An item that is out of date cannot be confirmed. If a person changed the metric after the proposal, the confirm fails with "revenue changed after this was proposed." This rule applies to every proposal.
+
+**Source with many tables.** One model call reads at most 20 tables. Folio puts tables that join in the same call, and it makes the joins between two calls from the names and keys. A run reads at most `LR_DISCOVERY_MAX_TABLES` tables (default 100). It takes tables with joins first, then the largest tables. The run lists each table that it did not read.
+
+**Joins that discovery cannot find.** A model can leave out a join. This occurs most often when the two column names have no word in common. Example: `shipments.consignee` holds customer ids. Values that match by chance also pass the probe. Read each join before you confirm it.
+
+### Check a source for changes
+
+A database changes after you build the model. Select **Check for changes** on the model page to find the differences. The check makes no model call. It compares the tables and columns of the source with the model, and it changes nothing until an owner approves.
+
+| Change in the source | What Folio proposes |
+|---|---|
+| A new column | A new field |
+| A column with a new name | The same field, which reads the new column |
+| A column that is gone | Retire the field, and each metric and join that needs it |
+| A column with a new type | The same field with the new type |
+| A table that is gone | Retire the dataset, its fields, and each metric and join that needs it |
+| A new table | No proposal. A card on the home page tells you to run discovery. |
+
+Example: a nightly load renames `sales.revenue` to `net_revenue`. The page shows "Column renamed? sales: revenue → net_revenue" and the effect "sales.revenue reads net_revenue in place of revenue". Select **Approve**. The id `sales.revenue` stays, so the metric `revenue` and its reports keep working.
+
+A rename is a guess. Folio makes it when one column goes, one column comes, the types are the same, and the statistics are similar. If two new columns are possible, Folio makes no guess. If you reject a rename, the next check proposes a removal and a new column.
+
+One approval applies every effect in the list, or none of them. A report that uses a retired metric keeps its last checked values, and its change card says that the report could not update. Old editions stay correct, because each edition reads the model of its own time.
+
+The first look at a source saves how the source looks now. A discovery run or a check is a first look. Later checks report what changed after that. If a column comes back, the next check withdraws the proposal. If a source shows no tables, the check stops with an error and proposes nothing.
+
+To run the check on a timer, set `LR_SYNC_MINUTES` to a number of minutes. The default is 0 (off). The timer only proposes. The check does not look for new rows, and it does not refresh reports.
 
 ### Model files (Ossie)
 
@@ -297,11 +335,15 @@ Folio exports the confirmed model as an Apache Ossie document, version 0.2.0.dev
 
 To import a document, open **Import** on the model page, paste the document, and select **Import document**. An import is one more source of proposals: Folio checks it, probes it, and a person confirms it. The import has these rules:
 
-- The document is at most 1 MB and at most 32 levels deep. Its `version` must start with `0.2`. YAML anchors and aliases are not accepted.
+- The document is at most 1 MB and at most 32 levels deep. Its `version` must start with `0.2` or `0.3`. YAML anchors and aliases are not accepted.
 - The person who imports a document is the proposer of its items, so another owner confirms them.
 - A relationship must join columns of its two datasets. Two datasets cannot read the same table.
 - A metric with only SQL text must be one aggregate over one dataset, with no subquery. Example: `sum(sales.revenue) filter (where sales.channel <> 'Online')`. Folio drops other metrics with the reason.
 - An imported SQL metric stays uncertified, also when the document says that it is certified. An owner certifies it with `POST /api/model/metrics/{id}/certify` after a review of the SQL text.
+- A key that the document does not state keeps its live value. Example: a document with no target for `gross_margin` does not remove the target.
+- A field that holds an aggregate becomes a metric that is not certified. A ratio of two aggregates becomes three metrics. Example: `gross_margin` with the text `SUM(gross_profit) / SUM(revenue)` gives `gross_margin_numerator`, `gross_margin_denominator`, and the ratio `gross_margin`.
+- In a 0.3 document, a text field with no dimension mark becomes a dimension when the source has 2 to 50 distinct values and more than twice as many rows.
+- Folio does not check the database part of a table name. Example: `retail.main.sales` reads `main.sales` of the selected source.
 - A computed field must be one row expression over the columns of its dataset, with no aggregate and no subquery.
 
 ## Demo users

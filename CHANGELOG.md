@@ -1,0 +1,32 @@
+# Changelog
+
+## 0.2.0
+
+This release makes the semantic model easier to build on an unfamiliar database and keeps it current after the database changes. Folio detects and proposes. A person confirms.
+
+### Added
+
+- **Check for changes** on the model page. The check finds new, renamed, retyped, and removed columns and tables, and it proposes the updates. It makes no model call. `LR_SYNC_MINUTES` runs it on a timer.
+- Retire: a field, a dataset, a join, or a metric can leave the model through a proposal. Old report editions still reproduce.
+- Discovery finds keys that the database does not declare, with an exact count.
+- Discovery checks that the values of a join match. It drops a join below 50% and warns below 95%.
+- Discovery finds a second join to the same table, for example `ship_store_id` and `store_id`.
+- Discovery reads up to `LR_DISCOVERY_MAX_TABLES` tables (default 100), 20 for each model call.
+- Discovery proposes ratios, a better direction, field synonyms, and dataset descriptions. It reads the comments of the database.
+- Ossie import reads version 0.3 documents.
+
+### Changed
+
+- A rerun of discovery keeps each label, synonym, target, and formula that a person confirmed. Before, a rerun and **Confirm all** replaced them.
+- Discovery does not propose an item again after a person rejected it.
+- A proposal that is out of date cannot be confirmed.
+
+### Known limits
+
+- The source check does not look for new rows and does not refresh reports.
+- Discovery can miss a join when the two column names have no word in common.
+- Folio does not check the database part of a table name in an Ossie document.
+
+### Upgrade
+
+An existing data folder keeps working. Folio adds the new table at the first start.
