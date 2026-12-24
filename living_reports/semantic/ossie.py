@@ -1,4 +1,4 @@
-"""Apache Ossie (0.2.0.dev0) export and import of the semantic model.
+"""Apache Ossie export (0.2.0.dev0) and import (0.2 and 0.3) of the semantic model.
 
 Export writes the confirmed model as an Ossie document. Folio's typed metric (its measure,
 ratio, or expression; its label, format, and certification) rides in a ``folio`` entry of
@@ -9,6 +9,9 @@ outside, so every part of it is checked: names through the kinds validators, a c
 field through the expression node allowlist, a SQL-only metric through ``parse_expression``.
 An imported expression metric is always uncertified, whatever the document says; an owner
 certifies it in a separate step.
+
+A 0.3 document has other key names. ``parse_document`` turns them into the 0.2 names, so
+the rest of this module, with its checks, sees one form.
 """
 import json
 
@@ -43,6 +46,7 @@ from living_reports.semantic.rules import TIME_TYPES
 from living_reports.sources.base import Catalog, TableInfo
 
 OSSIE_VERSION = "0.2.0.dev0"
+IMPORT_VERSIONS = ("0.2", "0.3")
 FOLIO_VENDOR = "folio"
 MAX_DOCUMENT_BYTES = 1_000_000
 # An Ossie document nests about eight levels (dataset, field, expression, dialects, ...).
@@ -58,6 +62,11 @@ DATATYPE_OUT = {
 }
 DATATYPE_IN = {v: k for k, v in DATATYPE_OUT.items()} | {"Float": "decimal", "DateTimeTz": "datetime"}
 _TIME_TYPES = ("datetime", "date")
+# Portable SQL is read as DuckDB, like the ``sql`` key of an expression.
+DIALECT_IN = {"ansi_sql": "duckdb"}
+_KEYS_0_3 = {"nonportable_dialects": "dialects", "nonportable_extensions": "custom_extensions"}
+# A text column with this many distinct values is a category, not an identifier or a note.
+FEW_VALUES = (2, 50)
 
 
 # The document ----------------------------------------------------------------------
@@ -270,6 +279,26 @@ def _scan(text: str) -> None:
             depth -= 1
 
 
+def _to_0_2(node: object) -> object:
+    """A 0.3 tree under the 0.2 key names. The data of an extension becomes JSON text and is
+    not searched: it belongs to its vendor."""
+    if isinstance(node, list):
+        return [_to_0_2(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key == "nonportable_extensions" and isinstance(value, list):
+            # YAML can hold a date as a key or a value; JSON cannot.
+            value = [{**e, "data": json.dumps(e["data"], default=str, skipkeys=True)}
+                     if isinstance(e, dict) and not isinstance(e.get("data", ""), str) else e
+                     for e in value]
+        else:
+            value = _to_0_2(value)
+        out[_KEYS_0_3.get(key, key)] = value
+    return out
+
+
 def parse_document(text: str) -> OssieDocument:
     """Read an Ossie document (YAML or JSON). Raises ``ValueError`` with a sentence."""
     if len(text.encode()) > MAX_DOCUMENT_BYTES:
@@ -284,8 +313,11 @@ def parse_document(text: str) -> OssieDocument:
     if not isinstance(raw, dict):
         raise ValueError("An Ossie document is a mapping with version, name, and datasets.")
     version = str(raw.get("version", ""))
-    if not version.startswith("0.2"):
-        raise ValueError(f"Ossie version {version or '(none)'} is not supported; 0.2 is.")
+    if not version.startswith(IMPORT_VERSIONS):
+        raise ValueError(f"Ossie version {version or '(none)'} is not supported; "
+                         f"{' and '.join(IMPORT_VERSIONS)} are.")
+    if version.startswith("0.3"):
+        raw = _to_0_2(raw)
     try:
         return OssieDocument.model_validate(raw)
     except ValidationError as error:
@@ -310,11 +342,13 @@ def _synonyms(ai: OssieAiContext | str | None) -> list[str]:
 
 
 def _first_sql(e: OssieExpression) -> tuple[str, str]:
-    """(sql, dialect) of an expression: ``sql`` first, else the first dialects entry."""
+    """(sql, dialect) of an expression: ``sql`` first, else the first dialects entry that
+    Folio can read. With none, the first entry, so the reason for the drop names its dialect."""
     if e.sql is not None:
         return e.sql, "duckdb"
-    first = e.dialects[0]
-    return first.expression, first.dialect.lower()
+    entries = [(d.expression, DIALECT_IN.get(d.dialect.lower(), d.dialect.lower()))
+               for d in e.dialects]
+    return next((x for x in entries if x[1] in DIALECTS), entries[0])
 
 
 def _error(error: ValidationError) -> str:
@@ -333,7 +367,7 @@ def check_field_expression(sql: str, dialect: str) -> None:
         raise QueryRejected(f"The dialect {dialect} is not supported; use one of: {', '.join(DIALECTS)}.")
     try:
         statements = sqlglot.parse(sql, read=dialect)
-    except SqlglotError as error:
+    except (SqlglotError, RecursionError) as error:
         raise QueryRejected(f"The expression does not parse: {error}") from None
     if len(statements) != 1 or statements[0] is None:
         raise QueryRejected("A computed field is one expression.")
@@ -349,8 +383,11 @@ def check_field_expression(sql: str, dialect: str) -> None:
 
 
 def _table_of(source: str, catalog: Catalog) -> TableInfo | None:
+    # The catalog holds one database, so the database part of a three-part name is dropped.
+    parts = source.split(".")
+    qualified = ".".join(parts[1:]) if len(parts) == 3 else source
     for t in catalog.tables:
-        if t.table == source:
+        if t.table == qualified:
             return t
     named = [t for t in catalog.tables if t.name == source]
     return named[0] if len(named) == 1 else None
@@ -412,6 +449,64 @@ def _metric_payload(
     return MetricBindingPayload(**base, expression=expression, certified=False)
 
 
+def _plain(f: OssieField) -> str | None:
+    """The column that a field reads as it is, or ``None`` for a computed field."""
+    text = _first_sql(f.expression)[0].strip()
+    return text if IDENTIFIER.match(text) else None
+
+
+def _lift(f: OssieField, d: OssieDataset) -> list[OssieMetric]:
+    """The metrics that a field with an aggregate stands for; empty for a row expression.
+
+    Folio has no aggregate field. An expression metric holds one aggregate, so a quotient of
+    two becomes a ratio of two metrics, parts first. The extensions of the field are left
+    out: a formula or a certification in them must not pass for the SQL that is checked.
+    """
+    sql, dialect = _first_sql(f.expression)
+    if dialect not in DIALECTS:
+        return []
+    try:
+        statements = sqlglot.parse(sql, read=dialect)
+        if len(statements) != 1 or statements[0] is None or not statements[0].find(exp.AggFunc):
+            return []
+        tree = statements[0].unnest()
+        # A field names physical columns; a metric names the fields that read them.
+        fields: dict[str, str] = {}
+        for x in d.fields:
+            if (column := _plain(x)) is not None:
+                fields.setdefault(column, x.name)
+        for col in tree.find_all(exp.Column):
+            if col.args.get("db") or col.table not in ("", d.name):
+                continue  # parse_expression refuses it
+            if col.name in fields:
+                col.set("this", exp.to_identifier(fields[col.name]))
+            else:
+                # Keep it a column of the table: a field of the same name can read another one.
+                col.set("db", exp.to_identifier(d.source))
+            col.set("table", exp.to_identifier(d.name))
+
+        def metric(name: str, node: exp.Expression, **data: object) -> OssieMetric:
+            entry = OssieDialect(dialect=dialect, expression=node.sql(dialect=dialect))
+            return OssieMetric(name=name, expression=OssieExpression(dialects=[entry]),
+                               custom_extensions=_ext(data))
+
+        parts = []
+        data: dict[str, object] = {"label": f.label}
+        if isinstance(tree, exp.Div):
+            numerator, denominator = tree.this.unnest(), tree.expression.unnest()
+            if isinstance(denominator, exp.Nullif) and denominator.expression.sql() == "0":
+                denominator = denominator.this  # a Folio ratio has its own guard for zero
+            parts = [metric(f"{f.name}_numerator", numerator),
+                     metric(f"{f.name}_denominator", denominator)]
+            data |= {"ratio": {"numerator": parts[0].name, "denominator": parts[1].name},
+                     "certified": False}
+        whole = metric(f.name, tree, **data)
+    except (SqlglotError, RecursionError):
+        return []  # the check of a computed field gives the reason
+    whole.description, whole.ai_context = f.description, f.ai_context
+    return [*parts, whole]
+
+
 def unstated(doc: OssieDocument) -> dict[str, set[str]]:
     """The payload keys that ``doc`` does not state, by change id. An import keeps the live
     value of each one, so a plain document does not clear a label or a target."""
@@ -420,20 +515,35 @@ def unstated(doc: OssieDocument) -> dict[str, set[str]]:
     def note(node_id: str, **stated: object) -> None:
         out[node_id] = {k for k, v in stated.items() if not v}
 
+    def note_metric(m: OssieMetric) -> None:
+        data = _folio(m.custom_extensions)
+        note(m.name, label=data.get("label"), format=data.get("format"),
+             definition=m.description, synonyms=_synonyms(m.ai_context),
+             better=data.get("better"), target=data.get("target") is not None)
+
+    lifted: list[OssieMetric] = []
     for d in doc.datasets:
         times = [f for f in d.fields if f.dimension is not None and f.dimension.is_time]
         note(d.name, description=d.description, primary_key=d.primary_key,
              time_field=_folio(d.custom_extensions).get("time_field") or times)
         for f in d.fields:
+            if metrics := _lift(f, d):
+                lifted += metrics
+                continue
             note(f"{d.name}.{f.name}", label=f.label, synonyms=_synonyms(f.ai_context),
                  dimension=f.dimension is not None or "dimension" in _folio(f.custom_extensions))
     for r in doc.relationships:
         note(r.name, role=_folio(r.custom_extensions).get("role"))
     for m in [*doc.metrics, *(m for d in doc.datasets for m in d.metrics)]:
-        data = _folio(m.custom_extensions)
-        note(m.name, label=data.get("label"), format=data.get("format"),
-             definition=m.description, synonyms=_synonyms(m.ai_context),
-             better=data.get("better"), target=data.get("target") is not None)
+        note_metric(m)
+    # A field metric loses its name to every other part of the document. Two of them can share
+    # a name, and which one is imported depends on the catalog: keep what either leaves out.
+    others = set(out)
+    for m in lifted:
+        if m.name not in others:
+            before = out.get(m.name, set())
+            note_metric(m)
+            out[m.name] |= before
     return out
 
 
@@ -451,9 +561,11 @@ def document_to_changes(
     columns_of: dict[str, set[str]] = {}
     datasets: list[NodeChange] = []
     fields: list[NodeChange] = []
+    lifted: list[tuple[str, str, list[OssieMetric]]] = []  # (member, dataset, metrics)
     for d in doc.datasets:
         table_name = d.source
         columns: dict[str, str] | None = None
+        categories: set[str] = set()
         if catalog is not None:
             table = _table_of(d.source, catalog)
             if table is None:
@@ -461,6 +573,9 @@ def document_to_changes(
                 continue
             table_name = table.table
             columns = {c.name: c.type for c in table.columns if c.type is not None}
+            if doc.version.startswith("0.3"):
+                # The converters to 0.3 write no dimension key, so its absence says nothing.
+                categories = _categories(table)
         if d.name in taken:
             drop(d.name, "Dataset", f"name collides with {taken[d.name]}")
             continue
@@ -471,7 +586,10 @@ def document_to_changes(
         ds_fields: list[NodeChange] = []
         for f in d.fields:
             member = f"{d.name}.{f.name}"
-            payload, reason = _field_payload(f, d.name, columns)
+            if found := _lift(f, d):
+                lifted.append((member, d.name, found))
+                continue
+            payload, reason = _field_payload(f, d.name, columns, categories)
             if payload is None:
                 drop(member, "Field", reason)
                 continue
@@ -552,41 +670,78 @@ def document_to_changes(
         except ValidationError as error:
             drop(m.name, "MetricBinding", _error(error))
             continue
+        except RecursionError:
+            drop(m.name, "MetricBinding", "The expression is nested too deeply.")
+            continue
         taken[m.name] = "MetricBinding"
         metrics.append(
             NodeChange(id=m.name, kind="MetricBinding", payload=payload.model_dump(mode="json"))
         )
+    # A metric that the document states keeps its name, also when it was dropped above.
+    stated = {m.name for m in doc.metrics} | {m.name for d in doc.datasets for m in d.metrics}
+    taken = dict.fromkeys(stated, "MetricBinding") | taken
+    for member, scope, found in lifted:
+        if scope not in names:
+            continue
+        clash = next((m.name for m in found if m.name in taken), None)
+        if clash is not None:
+            drop(member, "Field", f"name {clash} collides with {taken[clash]}")
+            continue
+        try:
+            payloads = [_metric_payload(m, scope, model) for m in found]
+        except QueryRejected as error:
+            drop(member, "Field", error.reason)
+            continue
+        except ValidationError as error:
+            drop(member, "Field", _error(error))
+            continue
+        except RecursionError:
+            drop(member, "Field", "The expression is nested too deeply.")
+            continue
+        for p in payloads:
+            taken[p.name] = "MetricBinding"
+            metrics.append(
+                NodeChange(id=p.name, kind="MetricBinding", payload=p.model_dump(mode="json"))
+            )
     return [*head, *metrics], dropped
 
 
+def _categories(table: TableInfo) -> set[str]:
+    """The columns with few distinct values, for the rows that the table has."""
+    low, high = FEW_VALUES
+    return {c.name for c in table.columns
+            if c.distinct_count is not None and table.row_count is not None
+            and low <= c.distinct_count <= high and c.distinct_count < table.row_count / 2}
+
+
 def _field_payload(
-    f: OssieField, dataset: str, columns: dict[str, str] | None
+    f: OssieField, dataset: str, columns: dict[str, str] | None, categories: set[str]
 ) -> tuple[FieldPayload | None, str]:
-    """The payload of one Ossie field, or ``None`` and the reason it is dropped."""
+    """The payload of one Ossie field, or ``None`` and the reason it is dropped.
+
+    A text field on one of ``categories`` is a dimension when the document does not say.
+    """
     if not IDENTIFIER.match(f.name):
         return None, f"the name {f.name!r} is not an identifier"
     sql, dialect = _first_sql(f.expression)
-    plain = IDENTIFIER.match(sql.strip()) is not None
-    if f.datatype is not None:
-        ftype = DATATYPE_IN.get(f.datatype)
-        if ftype is None:
-            return None, f"unsupported datatype {f.datatype}"
-    elif columns is not None and plain and sql.strip() in columns:
-        ftype = columns[sql.strip()]
-    else:
-        return None, "no datatype"
+    column = _plain(f)
     expression = None
-    column = f.name
-    if plain:
-        column = sql.strip()
-        if columns is not None and column not in columns:
-            return None, f"unknown column {dataset}.{column}"
-    else:
+    if column is None:
         try:
             check_field_expression(sql, dialect)
         except QueryRejected as error:
             return None, error.reason
         expression = SqlExpression(sql=sql, dialect=dialect)
+    if f.datatype is not None:
+        ftype = DATATYPE_IN.get(f.datatype)
+        if ftype is None:
+            return None, f"unsupported datatype {f.datatype}"
+    elif columns is not None and column in columns:
+        ftype = columns[column]
+    else:
+        return None, "no datatype"
+    if column is not None and columns is not None and column not in columns:
+        return None, f"unknown column {dataset}.{column}"
     folio = _folio(f.custom_extensions)
     if f.dimension is not None:
         dimension = DimensionSpec(is_time=bool(f.dimension.is_time))
@@ -594,11 +749,13 @@ def _field_payload(
         dimension = None
     elif ftype in _TIME_TYPES:
         dimension = DimensionSpec(is_time=True)  # the Ossie default for date types
+    elif ftype == "string" and column in categories:
+        dimension = DimensionSpec()
     else:
         dimension = None
     try:
         payload = FieldPayload(
-            name=f.name, dataset=dataset, column=column, type=ftype,
+            name=f.name, dataset=dataset, column=column or f.name, type=ftype,
             label=f.label or default_label(f.name), dimension=dimension,
             expression=expression, synonyms=_synonyms(f.ai_context),
         )

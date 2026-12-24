@@ -246,7 +246,7 @@ def test_import_checks_columns_against_the_catalog():
 def test_a_computed_field_must_be_a_row_expression():
     fields = [{"name": "loss_amount", "expression": {"sql": "loss_amount"}, "datatype": "Decimal"},
               {"name": "half", "expression": {"sql": "loss_amount / 2"}, "datatype": "Decimal"},
-              {"name": "agg", "expression": {"sql": "sum(loss_amount)"}, "datatype": "Decimal"},
+              {"name": "agg", "expression": {"sql": "sum(loss_amount) + 1"}, "datatype": "Decimal"},
               {"name": "evil", "expression": {"sql": "getenv('HOME')"}, "datatype": "String"},
               {"name": "sub", "expression": {"sql": "(select 1)"}, "datatype": "Integer"}]
     changes, dropped = _changes(_document(fields=fields))
@@ -337,3 +337,13 @@ def test_a_text_time_dimension_is_dropped_and_not_the_time_field():
         ("orders.order_day", "a time dimension must be a date, and this is a string field")]
     dataset = next(c.payload for c in changes if c.kind == "Dataset")
     assert dataset["time_field"] is None
+
+
+def test_an_aggregate_field_becomes_an_uncertified_metric():
+    fields = [{"name": "loss_amount", "expression": {"sql": "loss_amount"}, "datatype": "Decimal"},
+              {"name": "agg", "expression": {"sql": "sum(loss_amount)"}, "datatype": "Decimal"}]
+    changes, dropped = _changes(_document(fields=fields))
+    assert dropped == []
+    got = {c.id: c.payload for c in changes}
+    assert got["agg"]["expression"]["fields"] == ["orders.loss_amount"]
+    assert got["agg"]["certified"] is False and "orders.agg" not in got
