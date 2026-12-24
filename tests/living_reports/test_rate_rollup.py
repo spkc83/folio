@@ -52,3 +52,31 @@ def test_a_quarterly_rate_point_does_not_claim_to_sum_months(ctx):
     assert all(f.basis.startswith("the quarterly value, computed from the quarter's rows (not a sum)")
                for f in quarterly)
     assert not any("sum of" in (f.basis or "") for f in quarterly)
+
+
+@pytest.mark.parametrize("query, period", [
+    (Query(metrics=["fraud_rate"], dimensions=["dealers.region"]), ("2024-01-01", "2026-01-31")),
+    (Query(metrics=["fraud_rate"]), ("2024-01-01", "2026-01-31")),
+    (Query(metrics=["fraud_rate"], time=TimeRange(grain="month")), ("2024-01-01", "2026-01-31")),
+    (Query(metrics=["fraud_rate"], dimensions=["dealers.region"], time=TimeRange(end="2025-10-01")),
+     ("2024-01-01", "2025-09-30")),
+    (Query(metrics=["fraud_rate"], dimensions=["dealers.region"], time=TimeRange(start="2024-03-01")),
+     ("2024-03-01", "2026-01-31")),
+])
+def test_a_rate_names_the_period_of_its_values_not_of_its_last_quarters(ctx, query, period):
+    """The series of a rate keeps its last six quarters. The value covers all the data, so the
+    claim's period and the "What was counted" line must not start at the first of those quarters."""
+    from living_reports.harness.brief import month_range
+    from living_reports.harness.builder import prepare_section
+
+    results, facts = run_section(query, "q1", ctx)
+    months = sorted(str(r[0])[:7] for r in results.get("q1_months", results["q1"]).rows)
+    assert (months[0], months[-1]) == (period[0][:7], period[1][:7])  # the data the test expects
+    data = prepare_section("How is the fraud rate?", query, "q1", results, facts,
+                           ctx.store.graph.model(), ctx)
+    value = next(c for c in data.claims.claims if c.id == "q1.value.fraud_rate") \
+        if not query.is_time_series else None
+    if value is not None:
+        assert value.period == period
+    assert tuple(d.isoformat() for d in data.claims.period) == period
+    assert month_range(*data.claims.period) in data.brief.counted

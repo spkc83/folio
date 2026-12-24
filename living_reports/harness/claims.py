@@ -1150,10 +1150,17 @@ def _query_bounds(query: Query) -> tuple[date, date] | None:
 
 
 def _data_period(s: _Section, points: list[Point]) -> tuple[date, date] | None:
+    """The inclusive days that the section's values cover: the query's bounds, else the data's.
+
+    The monthly series gives the data's bounds. The points of a rate are only its last
+    ``MAX_SERIES`` periods: a margin over Jan 2024 – Nov 2025 has points from Jul 2024."""
     t = s.query.time
     lo = t.start if t else None
     hi = t.end - timedelta(days=1) if t and t.end else None
-    if points:
+    if (months := _coverage(s.results, s.ref)) is not None:
+        lo = lo or months[0]
+        hi = hi or _month_end(months[1])
+    elif points:
         lo = lo or points[0].first
         hi = hi or points[-1].last
     return (lo, hi) if lo and hi else None
