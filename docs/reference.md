@@ -299,6 +299,7 @@ If you run discovery again, Folio keeps what a person confirmed. The rules are:
 - A confirmed label, synonym, definition, format, better direction, target, or formula stays. Example: an owner names `fraud_rate` "Fraud share" and sets the target 0.02. A rerun drafts the label "Fraud rate" and no target. Folio proposes nothing.
 - Discovery can fill an empty value. Example: if `revenue` has no better direction, a rerun can propose "higher".
 - The catalog updates the type and the keys of a table.
+- If a table has a new primary key, the old key stays only while its values are unique, because a confirmed join can need it. Example: a rebuilt `stores` table has the key `id`, and each `store_code` is there twice. The run lists `stores.store_code` as dropped with the reason "it has 12 duplicate keys". After you confirm the dataset, Folio refuses a question that needs the join on `store_code`. Without this rule, the join would count each sale twice.
 - If the draft has a different formula for a confirmed metric, the page says "The confirmed formula stays for: revenue."
 - If a metric, a join, or a column is in the model under another name, Folio does not add it again.
 - Folio does not propose an item again after a person rejected it. To propose it again, send `include_rejected: true` to `POST /api/model/discover`.
@@ -327,7 +328,7 @@ Example: a nightly load renames `sales.revenue` to `net_revenue`. The page shows
 
 A rename is a guess. Folio makes it when one column goes, one column comes, the types are the same, and the statistics are similar. If two new columns are possible, Folio makes no guess. If you reject a rename, the next check proposes a removal and a new column. If you reject another change, later checks do not show it. Select **Show rejected changes** to propose it again.
 
-A change can move a question to another join. Example: `sales.store_id` is gone, and the join on `ship_store_id` stays. The text of the change then has the warning "questions about sales by stores then use the join sales_stores_ship in place of sales_stores, so their values can change". A new join from discovery has the same warning if it replaces a path.
+A change can move a question to another join. Example: `sales.store_id` is gone, and the join on `ship_store_id` stays. The text of the change then has the warning "questions about sales by stores then use the join sales_stores_ship in place of sales_stores, so their values can change". A new join from discovery has the same warning if it replaces a path. Folio makes the warning each time you open the page, so it follows your last decision. If two changes each retire a join, the warning names the join that stays after both.
 
 One approval applies every effect in the list, or none of them. A report that uses a retired metric keeps its last checked values, and its change card says that the report could not update. Old editions stay correct, because each edition reads the model of its own time.
 

@@ -95,9 +95,9 @@ def measure_keys(catalog: Catalog, source: Source) -> Catalog:
     return catalog.model_copy(update={"tables": tables})
 
 
-def _uniqueness_sql(rel: RelationshipPayload, model: SemanticModel, dialect: str) -> str:
-    to = model.dataset(rel.to_dataset)
-    cols = [exp.column(c) for c in rel.to_columns]
+def _uniqueness_sql(dataset: str, columns: list[str], model: SemanticModel, dialect: str) -> str:
+    to = model.dataset(dataset)
+    cols = [exp.column(c) for c in columns]
     key = cols[0] if len(cols) == 1 else exp.Tuple(expressions=cols)
     # COUNT(key) skips NULL keys, which never match a join, so they are not duplicates.
     rows = exp.Count(this=cols[0].copy() if len(cols) == 1 else exp.Star())
@@ -106,6 +106,18 @@ def _uniqueness_sql(rel: RelationshipPayload, model: SemanticModel, dialect: str
         exp.alias_(exp.Count(this=exp.Distinct(expressions=[key])), "d"),
     ).from_(exp.to_table(to.table))
     return check_select(select, model, dialect).sql(dialect=dialect)
+
+
+def duplicate_keys(
+    dataset: str, columns: list[str], model: SemanticModel, source: Source
+) -> int | None:
+    """How many rows repeat a key of ``dataset``. ``None``: the count could not be made."""
+    try:
+        sql = _uniqueness_sql(dataset, columns, model, source.dialect)
+        n, d = rows_of(source.run(sql, (), limit=1, timeout_s=PROBE_TIMEOUT_S))[0]
+    except (QueryRejected, SqlglotError, KeyError, SourceError):
+        return None
+    return n - d
 
 
 def _match_sql(rel: RelationshipPayload, model: SemanticModel, dialect: str) -> str:
@@ -145,7 +157,7 @@ def probe_relationship(rel: RelationshipPayload, model: SemanticModel, source: S
                      match=match)
 
     try:
-        sql = _uniqueness_sql(rel, model, source.dialect)
+        sql = _uniqueness_sql(rel.to_dataset, rel.to_columns, model, source.dialect)
         match_sql = _match_sql(rel, model, source.dialect)
     except QueryRejected as error:
         return fail(error.reason)

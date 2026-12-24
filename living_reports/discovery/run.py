@@ -12,7 +12,7 @@ from living_reports.discovery.candidates import relationship_candidates
 from living_reports.discovery.draft import DiscoveryDraft, dataset_tables
 from living_reports.discovery.merge import align, change_key, merge, rejected_payloads
 from living_reports.discovery.preview import model_from_changes
-from living_reports.discovery.probe import Probe, measure_keys, probe_changes
+from living_reports.discovery.probe import Probe, duplicate_keys, measure_keys, probe_changes
 from living_reports.discovery.propose import (
     Dropped,
     JoinEnds,
@@ -24,7 +24,8 @@ from living_reports.discovery.propose import (
 )
 from living_reports.engine.paths import moved_paths
 from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
-from living_reports.semantic.kinds import RelationshipPayload, SourcePayload
+from living_reports.semantic.kinds import DatasetPayload, RelationshipPayload, SourcePayload
+from living_reports.semantic.model import Dataset, Relationship, SemanticModel
 from living_reports.sources.base import Catalog
 from living_reports.sources.registry import source_for
 from living_reports.store import Store
@@ -155,14 +156,17 @@ def propose_changes(
                 dropped.append(Dropped(name=c.id, kind=c.kind, reason=str(error)))
                 continue
         merged.append(c)
-    changes = merged
+    drafted = {c.id: c.payload["unique_keys"] for c in changes if c.kind == "Dataset"}
     known = fg.model() if live.node(source_id) is not None else None
+    changes = merged
+    if known is not None:
+        changes, lost = _without_lost_keys(
+            changes, live, model_from_changes(changes, known), source, drafted)
+        dropped += lost
     claimed = with_relationship_keys(changes)
     extra = {c.id for c in changes if c.kind == "Relationship"
              and join_ends(RelationshipPayload(**c.payload)) in (by_code or set())}
     probes = probe_changes(claimed, model_from_changes(claimed, known), source, extra)
-    if known is not None:
-        _name_moved_paths(probes, claimed, known)
     kinds = {c.id: c.kind for c in changes}
     failed = {k: p for k, p in probes.items() if p.status == "fail"}
     dropped = [
@@ -220,18 +224,73 @@ def propose_changes(
     return run
 
 
-def _name_moved_paths(probes: dict[str, Probe], changes: list[NodeChange], known) -> None:
-    """Say in the probe of a new join which live questions it takes over. Example: a new join
-    ``sales_regions`` replaces the path from sales over stores to regions."""
-    passed = [c for c in changes if c.id not in probes or probes[c.id].status == "pass"]
-    joins = [c for c in passed if c.kind in ("Source", "Dataset", "Field", "Relationship")]
-    for start, target, old, new in moved_paths(known, model_from_changes(joins, known)):
-        for name in new:
-            if name in probes and name not in old:
-                probes[name] = probes[name].model_copy(update={"detail": (
-                    f"{probes[name].detail.rstrip('.')}. Warning: questions about {start} by "
-                    f"{target} then use this join in place of {', '.join(old)}, so their values "
-                    "can change.")})
+def _without_lost_keys(
+    changes: list[NodeChange], live, model: SemanticModel, source, drafted: dict[str, list]
+) -> tuple[list[NodeChange], list[Dropped]]:
+    """Take out each live key that the merge kept and that is not unique now.
+
+    A join on such a key would count rows twice with no error. Without the key, a question on
+    that join is refused. ``drafted`` holds the keys that the draft states, by dataset.
+    """
+    out, lost = [], []
+    for c in changes:
+        node = live.node(c.id) if c.kind == "Dataset" else None
+        if node is not None and node.kind == "Dataset":
+            old, keys = node.payload, []
+            for key in c.payload["unique_keys"]:
+                primary = key == old["primary_key"]
+                if key in drafted.get(c.id, []) or not (primary or key in old["unique_keys"]):
+                    keys.append(key)
+                    continue
+                extra = duplicate_keys(c.id, key, model, source)
+                # A count that fails proves nothing, so a key that was never the primary key stays.
+                if extra == 0 or (extra is None and not primary):
+                    keys.append(key)
+                    continue
+                why = (f"it has {extra:,} duplicate keys" if extra
+                       else "Folio could not check that it is still unique")
+                joins = [n.id for n in live.nodes("Relationship")
+                         if n.payload["to_dataset"] == c.id and n.payload["to_columns"] == key]
+                lost.append(Dropped(name=f"{c.id}.{_cols(key)}", kind="Dataset", reason=(
+                    f"not a key now: {why}" + (f". Questions cannot use the join {', '.join(joins)} "
+                                               "after you confirm this dataset" if joins else ""))))
+            c = c.model_copy(update={"payload": {**c.payload, "unique_keys": keys}})
+        out.append(c)
+    return out, lost
+
+
+def _moved_by_new_joins(store: Store, chosen: list[Proposal]) -> dict[str, str]:
+    """A warning for each pending join that takes live questions over, by join name. Example:
+    a new join ``sales_regions`` replaces the path from sales over stores to regions.
+
+    Computed at each read, against the live model of that moment. Each join is compared alone,
+    because a person can reject the others, and all together, because a path can need two.
+    """
+    known = store.graph.model()
+    live = {r.name for r in known.relationships}
+    joins = {p.change.id: p.change.payload for p in chosen
+             if p.change.kind == "Relationship" and p.change.id not in live}
+    if not live or not joins:
+        return {}
+    datasets = {d.name: d for d in known.datasets}
+    for p in chosen:
+        if p.change.kind == "Dataset":
+            payload = DatasetPayload(**p.change.payload).model_dump(exclude={"description"})
+            datasets[p.change.id] = Dataset(version=0, **payload)
+    new = {k: Relationship(version=0, **p) for k, p in joins.items()
+           if p["from_dataset"] in datasets and p["to_dataset"] in datasets}
+    moved: dict[str, dict[tuple[str, str], list[str]]] = {}
+    for added in [*([r] for r in new.values()), list(new.values())]:
+        after = known.model_copy(update={"datasets": list(datasets.values()),
+                                         "relationships": [*known.relationships, *added]})
+        for start, target, old, path in moved_paths(known, after):
+            for name in path:
+                if name in new:
+                    moved.setdefault(name, {})[start, target] = old
+    return {name: "".join(
+        f" Warning: questions about {start} by {target} then use this join in place of "
+        f"{', '.join(old)}, so their values can change."
+        for (start, target), old in sorted(paths.items())) for name, paths in moved.items()}
 
 
 def _pending_changes(store: Store) -> dict[str, list[Proposal]]:
@@ -371,6 +430,10 @@ def list_pending(store: Store) -> list[ProposalView]:
     """Pending discovery and import proposals, in confirmation order."""
     probes = _probes(store)
     chosen = sorted((p for p in store.graph.pending() if is_model_proposal(p)), key=order_key)
+    moved = _moved_by_new_joins(store, chosen)
+    for p in chosen:
+        if (text := moved.get(p.change.id)) and (probe := probes.get(p.id)):
+            probes[p.id] = probe.model_copy(update={"detail": f"{probe.detail.rstrip('.')}.{text}"})
     return [
         ProposalView(
             proposal=p,

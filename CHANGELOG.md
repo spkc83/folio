@@ -15,12 +15,16 @@ This release makes the semantic model easier to build on an unfamiliar database 
 - Discovery reads up to `LR_DISCOVERY_MAX_TABLES` tables (default 100), 20 for each model call.
 - Discovery proposes ratios, a better direction, field synonyms, and dataset descriptions. It reads the comments of the database.
 - Ossie import reads version 0.3 documents.
+- A warning when a change moves a question to another join. The warning is on a removed join and on a new join, and it names both joins.
+- **Show rejected changes** on the model page proposes the rejected changes of the source again.
+- A clear message when the model does not match its data, for example after a change of the source file.
 
 ### Changed
 
 - A rerun of discovery keeps each label, synonym, target, and formula that a person confirmed. Before, a rerun and **Confirm all** replaced them.
 - Discovery does not propose an item again after a person rejected it.
 - A proposal that is out of date cannot be confirmed.
+- When a table gets a new primary key, discovery keeps the old key only if its values are still unique.
 
 ### Known limits
 

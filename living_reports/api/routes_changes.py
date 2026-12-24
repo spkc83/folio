@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from living_reports.api.deps import Stores, stores
 from living_reports.config import get_settings
+from living_reports.context.sync import with_moved_paths
 from living_reports.harness.builder import AskContext
 from living_reports.reports.changes import (
     ChangeItem,
@@ -61,7 +62,7 @@ def advance(source_id: str, s: Stores = Depends(stores)) -> list[ChangeItem]:
             status_code=503, detail="The demo source is not built yet. Restart the API to build it."
         )
     try:
-        return advance_demo(s.context(DEMO_SOURCE))
+        return with_moved_paths(advance_demo(s.context(DEMO_SOURCE)), s.store)
     except SourceError as error:
         raise HTTPException(
             status_code=503, detail=f"The data source {DEMO_SOURCE} is not available."
@@ -70,7 +71,7 @@ def advance(source_id: str, s: Stores = Depends(stores)) -> list[ChangeItem]:
 
 @router.get("/changes", response_model=list[ChangeItem])
 def changes(s: Stores = Depends(stores)) -> list[ChangeItem]:
-    return open_changes(_context(s))
+    return with_moved_paths(open_changes(_context(s)), s.store)
 
 
 @router.get("/reports/{report_id}/diff", response_model=EditionDiff)

@@ -41,7 +41,7 @@ export function ModelPage() {
   const [error, setError] = useState<string | null>(null);
   const [rejected, setRejected] = useState(false);
 
-  const refresh = () => client.invalidateQueries({ queryKey: ["model-proposals"] });
+  const refresh = () => { for (const key of ["model-proposals", "source-changes"]) client.invalidateQueries({ queryKey: [key] }); };
   const fail = (e: unknown) => { setMessage(null); setError(e instanceof Error ? e.message : "The request failed."); };
   const afterRun = (run: DiscoveryRun) => {
     setError(null);

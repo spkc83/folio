@@ -17,7 +17,7 @@ from living_reports.discovery.run import fresh_catalog
 from living_reports.engine.paths import moved_paths
 from living_reports.reports.changes import ChangeItem, open_changes, reports_using, save_item
 from living_reports.reports.lineage import SYNC, SYSTEM, group_id, record
-from living_reports.semantic.model import SemanticModel, default_label
+from living_reports.semantic.model import default_label
 from living_reports.sources import SourceError
 from living_reports.sources.base import Catalog
 from living_reports.sources.registry import source_for, sources
@@ -93,7 +93,6 @@ def sync(source_id: str, ctx, *, include_rejected: bool = False) -> SyncRun:
             rejected = set() if include_rejected else (
                 rejected_payloads(fg) - {change_key(p.change) for p in fg.pending()})
             findings = find(nodes, catalog, memory, rejected)
-            moved = _name_moved_paths(findings, fg.model())
             versions = {n.id: n.version for n in nodes}
             groups = _groups(store, source_id)
             held = {
@@ -139,8 +138,7 @@ def sync(source_id: str, ctx, *, include_rejected: bool = False) -> SyncRun:
                     first = first or proposal.id
                 save_item(ChangeItem(
                     id=item_id, kind=f.kind, title=f.title, detail=f.detail, proposal_id=first,
-                    affected_reports=sorted(
-                        {*_reports(f.changes, store), *_reports_across(moved.get(id(f), []), store)}),
+                    affected_reports=_reports(f.changes, store),
                     subject={**f.subject, "source": source_id},
                 ), ctx)
                 run.found.append(FoundChange(kind=f.kind, title=f.title, detail=f.detail))
@@ -148,22 +146,36 @@ def sync(source_id: str, ctx, *, include_rejected: bool = False) -> SyncRun:
     return run
 
 
-def _name_moved_paths(findings: list[Finding], model: SemanticModel) -> dict[int, list[tuple]]:
-    """Say in each finding which questions take another join after it. Example: with the join
-    on ``store_id`` gone, "by region" would mean the region of the store that ships."""
-    out = {}
-    for f in findings:
-        gone = {c.id for c in f.changes if isinstance(c, RetireChange) and c.kind == "Relationship"}
-        if not gone:
-            continue
-        after = model.model_copy(update={
-            "relationships": [r for r in model.relationships if r.name not in gone]})
-        if moved := moved_paths(model, after):
-            out[id(f)] = moved
-            f.detail += "".join(
+def with_moved_paths(items: list[ChangeItem], store: Store) -> list[ChangeItem]:
+    """The items for a reader: each open one says which questions take another join after it.
+
+    Example: with the join on ``store_id`` gone, "by region" would mean the region of the store
+    that ships. The answer depends on the live model and on the other findings that wait, so it
+    is computed at each read and never stored. A join that another waiting finding retires does
+    not count as the new path: its column is gone from the source too.
+    """
+    gone: dict[str, set[str]] = {}
+    for p in store.graph.pending():
+        if isinstance(p.change, RetireChange) and p.change.kind == "Relationship" and (g := group_id(p)):
+            gone.setdefault(g, set()).add(p.change.id)
+    if not gone:
+        return items
+    model = store.graph.model()
+    every = set().union(*gone.values())
+    moved = moved_paths(model, model.model_copy(update={
+        "relationships": [r for r in model.relationships if r.name not in every]}))
+    out = []
+    for item in items:
+        mine = [m for m in moved if gone.get(item.id, set()) & set(m[2])]
+        if mine and item.status == "open":
+            text = "".join(
                 f" Warning: questions about {start} by {target} then use the join {', '.join(new)} "
                 f"in place of {', '.join(old)}, so their values can change."
-                for start, target, old, new in moved)
+                for start, target, old, new in mine)
+            item = item.model_copy(update={
+                "detail": item.detail + text,
+                "affected_reports": sorted({*item.affected_reports, *_reports_across(mine, store)})})
+        out.append(item)
     return out
 
 
@@ -244,13 +256,14 @@ def source_changes(store: Store) -> list[SourceChange]:
     for p in store.graph.pending():
         if (group := group_id(p)) is not None:
             groups.setdefault(group, []).append(p)
-    out = []
-    for group, ps in groups.items():
+    items: dict[str, ChangeItem] = {}
+    for group in groups:
         row = store.row("SELECT payload FROM changes WHERE id = ?", (group,))
-        if row is None:
-            continue
-        item = ChangeItem.model_validate_json(row[0])
-        first = item.proposal_id
+        if row is not None:
+            items[group] = ChangeItem.model_validate_json(row[0])
+    out = []
+    for item in with_moved_paths(list(items.values()), store):
+        ps, first = groups[item.id], item.proposal_id
         ordered = sorted(ps, key=lambda p: (p.id != first, p.change.kind, p.change.id))
         out.append(SourceChange(
             proposal_id=first or ps[0].id, title=item.title, detail=item.detail,

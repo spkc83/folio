@@ -22,7 +22,7 @@ def _empty(value) -> bool:
 
 def _unique_keys(live: dict, draft: dict, primary: list[str]) -> list[list[str]]:
     """The live keys and the drafted ones. A replaced primary key stays a unique key, because
-    a confirmed join can need it."""
+    a confirmed join can need it. ``discovery.run`` takes out a kept key that has duplicates."""
     keys = [k for k in (live.get("primary_key"), *(live.get("unique_keys") or [])) if k]
     keys += [k for k in draft.get("unique_keys") or [] if k not in keys]
     return [k for k in keys if k != primary]
