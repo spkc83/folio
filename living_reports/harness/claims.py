@@ -743,11 +743,13 @@ def _add(s: _Section, score: float, kind: str, cid: str, params: dict, evidence:
     about = [value_label(m, v) for m, v in segment.items()]
     if params.get("member") and not params.get("pair"):  # a pair's members are in its segment
         about.append(params["member"])
+    fixed = segment_of(s.query)
     claim = Claim(
         id=cid, kind=kind, text=text, facts=list(dict.fromkeys(FACT_TOKEN.findall(text))),
         query_ref=s.ref, segment=segment, evidence=evidence, params=params,
         period=(period[0].isoformat(), period[1].isoformat()) if period else None,
         word=word_of(kind, params, s.facts), about=list(dict.fromkeys(about)),
+        fixed=[value_label(m, v) for m, v in segment.items() if fixed.get(m) == str(v)],
     )
     s.scored.append((score, claim))
 

@@ -94,7 +94,7 @@ def _key(question: str, ctx: AskContext, selection: Selection | None = None) -> 
 
 # The version of the answer pipeline (routing and narration). A cached answer from an older one
 # is not served.
-NARRATION_VERSION = "claims-23"
+NARRATION_VERSION = "claims-24"
 
 
 def _pipeline() -> str:

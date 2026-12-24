@@ -127,7 +127,8 @@ put them in a good order, and connect them with plain words. Reply with JSON onl
  "focus": [str], "cross": [{{"this": str, "earlier": str}}]}}
 
 """ + WORD_RULES + """
-- The title and the heading are plain labels with no token.
+- The title and the heading are plain labels with no token. If the brief says "This section
+  covers only", name those values in the heading.
 - If the question is about a member of the table that has no claim below, write its exact
   label in focus (at most 3). Code computes its claims, and you write the section again.
   Otherwise write an empty list.
@@ -603,9 +604,10 @@ def prepare_section(
 
 
 def _problems(issues: list[SpecIssue]) -> list[str]:
-    explained = {"wrong_aggregate", "claim_word", "unknown_claim", "action_without_basis", "raw_number"}
-    return [f"{i.code} at {i.path}" + (f" ({i.message})" if i.code in explained else "")
-            for i in issues]
+    """Each issue with its message: a writer that reads only a code makes the same mistake again.
+
+    A message can hold a member label from the data, so it is escaped like the brief."""
+    return [f"{i.code} at {i.path} ({escape_data(i.message)})" for i in issues]
 
 
 NEAR = 0.5  # how close a written sentence must be to a claim's text to name that claim

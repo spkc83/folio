@@ -20,6 +20,7 @@ from living_reports.harness.claims import (
     _time_column,
     month_range,
     readable,
+    segment_of,
     value_label,
 )
 from living_reports.metrics.runner import Fact, Result, format_value
@@ -33,6 +34,7 @@ _OP = {"eq": "is", "in": "is", "ne": "is not", "not_in": "is not", "gt": "is abo
 
 class ClaimOption(BaseModel):
     id: str
+    kind: str = ""
     text: str  # the claim with its values written out
     word: str | None = None  # the claim's finding word, for a {word:id} token
     values: list[str] = []  # "{fact:id} (6.08%)": the value tokens a sentence can use
@@ -44,6 +46,7 @@ class DataBrief(BaseModel):
     table: str
     claims: list[ClaimOption]
     context: list[str] = []
+    fixed: list[str] = []  # the values that the filters set: the heading names them
 
 
 def counted_text(
@@ -237,6 +240,7 @@ def build_brief(
         table=table_text(query, ref, results, claims, known),
         claims=[_option(c, known) for c in claims.claims],
         context=context or [],
+        fixed=[value_label(m, v) for m, v in segment_of(query).items()],
     )
 
 
@@ -248,13 +252,16 @@ def _option(claim, known: dict[str, Fact]) -> ClaimOption:
     points = claim.params.get("points") or []
     ids += [points[0], points[-1]] if claim.word and points else []  # a trend: its ends
     values = [f"{{fact:{i}}} ({known[i].formatted})" for i in ids if i in known]
-    return ClaimOption(id=claim.id, text=readable(claim.text, known), word=claim.word, values=values)
+    return ClaimOption(id=claim.id, kind=claim.kind, text=readable(claim.text, known), word=claim.word, values=values)
 
 
 def _claim_line(c: ClaimOption) -> str:
     line = f"- {c.id}: {c.text}"
     if c.word:
         line += f'\n  word: {{word:{c.id}}} gives "{c.word}"'
+    elif c.kind == "change":
+        # A writer that restates a change types "fell", and the word guard rejects it.
+        line += f"\n  no word token: cite it whole as {{claim:{c.id}}}, and do not restate it"
     if c.values:
         line += f"\n  values: {', '.join(c.values)}"
     return line
@@ -264,6 +271,7 @@ def prompt_text(brief: DataBrief) -> str:
     lines = [
         f"The question: {brief.question}",
         f"What was counted: {brief.counted}",
+        *([f"This section covers only: {'; '.join(brief.fixed)}"] if brief.fixed else []),
         "",
         brief.table,
         "",

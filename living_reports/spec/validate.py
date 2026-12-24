@@ -189,8 +189,9 @@ def check_words(text: str, path: str, action: bool = False) -> list[SpecIssue]:
         return []
     words = ", ".join(f'"{w}"' for w in found)
     return [SpecIssue(code="claim_word", path=path,
-                      message=f"{words} states a finding. Write the claim's word token, such as "
-                              "{word:<claim id>}, or cite the claim as {claim:<claim id>}.")]
+                      message=f"{words} states a finding. Remove it from your words. Write the claim's "
+                              "word token {word:id}, or cite the whole claim as {claim:id} when "
+                              "the claim has no word token.")]
 
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
@@ -212,22 +213,40 @@ def _names(label: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text, re.IGNORECASE) is not None
 
 
-def check_word_tokens(text: str, path: str, claims: dict[str, Claim]) -> list[SpecIssue]:
+def _without_breakdowns(text: str, claims: dict[str, Claim]) -> str:
+    """``text`` without the labels of the breakdowns that hold more than one word.
+
+    A member can share a word with a breakdown: "among store formats" does not name the
+    channel "Store"."""
+    labels = {b for c in claims.values() for b in (c.evidence.by or "").split(" and ") if " " in b}
+    for label in sorted(labels, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(label)}s?(?!\w)", " ", text, flags=re.IGNORECASE)
+    return text
+
+
+def check_word_tokens(
+    text: str, path: str, claims: dict[str, Claim], heading: str = ""
+) -> list[SpecIssue]:
     """The checks of each ``{word:id}`` token in the writer's own sentence.
 
     The sentence must hold one of the claim's own values as a fact token, name the claim's
     member, name no other member of the report, and not negate the word. Example: "West had
     the {word:q1.extreme.max.fraud_loss} fraud loss at {fact:q1.fraud_loss.South}" shows
-    South's value under West's name, so it is rejected."""
+    South's value under West's name, so it is rejected.
+
+    ``heading`` is the section's heading. It can name the values that the filters fix, in place
+    of each sentence: under "Gross margin by store format for East", the sentence "Standard had
+    the {word:...} gross margin at {fact:...}" does not repeat "East"."""
     issues = []
     known = {a for c in claims.values() for a in c.about if len(a) >= MIN_LABEL}
+    heading = _without_breakdowns(heading, claims)
     for sentence in _SENTENCE.split(text):
         words = [m for m in WORD.finditer(sentence) if m.group(1) in claims]
         if not words:
             continue
         cited = [claims[c] for _, c in ANY_CLAIM.findall(sentence) if c in claims]
         allowed = {a for c in cited for a in c.about}
-        plain = _outside(sentence)
+        plain = _without_breakdowns(_outside(sentence), claims)
         values = set(TOKEN.findall(sentence))
         others = sorted(a for a in known - allowed if _names(a, plain))
         if others:
@@ -245,10 +264,12 @@ def check_word_tokens(text: str, path: str, claims: dict[str, Claim]) -> list[Sp
                 need = " or ".join(f"{{fact:{f}}}" for f in own)
                 issues.append(SpecIssue(code="word_without_value", path=path,
                                         message=f"A sentence with {token} must hold {need}."))
-            missing = [a for a in claim.about if not _names(a, plain)]
+            missing = [a for a in claim.about if not _names(a, plain)
+                       and not (a in claim.fixed and _names(a, heading))]
             if missing and not others:
-                issues.append(SpecIssue(code="word_wrong_member", path=path,
-                                        message=f"A sentence with {token} must name {', '.join(missing)}."))
+                either = "The heading or the" if set(missing) <= set(claim.fixed) else "A"
+                issues.append(SpecIssue(code="word_wrong_member", path=path, message=(
+                    f"{either} sentence with {token} must name {', '.join(missing)}.")))
             if _NEGATION.search(sentence[:m.start()]):
                 issues.append(SpecIssue(code="negated_word", path=path,
                                         message=f"Do not negate {token}. Choose the claim that is true."))
@@ -289,7 +310,7 @@ def validate_spec(
                 issues += check_aggregates(block.text, where, facts, aggs)
                 if guarded:
                     issues += check_words(block.text, where, action=isinstance(block, Action))
-                    issues += check_word_tokens(block.text, where, claims)
+                    issues += check_word_tokens(block.text, where, claims, section.heading)
                 if isinstance(block, Action):
                     issues += _basis(block, where, claims, guarded)
             elif isinstance(block, Tile):

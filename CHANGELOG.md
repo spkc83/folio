@@ -25,6 +25,8 @@ This release makes the semantic model easier to build on an unfamiliar database 
 - Discovery does not propose an item again after a person rejected it.
 - A proposal that is out of date cannot be confirmed.
 - When a table gets a new primary key, discovery keeps the old key only if its values are still unique.
+- The model writes the text of a filtered section, such as a drill-down to one channel. Before, a check rejected sentences that did not repeat the filter, and code wrote the section. The heading can now name the filter for all sentences.
+- When a check rejects a draft, the writer gets the full message, not only a code.
 
 ### Known limits
 

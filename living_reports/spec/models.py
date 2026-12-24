@@ -185,7 +185,8 @@ class Claim(BaseModel):
 
     ``word`` is the claim's finding word, such as "highest", "below", or "rose sharply". A
     writer's sentence cites it as ``{word:id}``. ``about`` holds the member labels that the
-    claim is about, such as ["North"]: a sentence with the word must name them.
+    claim is about, such as ["North"]: a sentence with the word must name them. ``fixed`` holds
+    the ones that the filters of the claim's section set: the heading may name these instead.
     """
 
     id: str
@@ -200,6 +201,7 @@ class Claim(BaseModel):
     params: dict[str, Any] = {}
     word: str | None = None
     about: list[str] = []
+    fixed: list[str] = []
 
 
 class ReportSpec(_Strict):

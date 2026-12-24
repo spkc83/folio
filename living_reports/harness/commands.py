@@ -366,7 +366,7 @@ def rewrite_section(
         new_claims = candidate.spec.claims
         issues += [i for n, p in enumerate(paragraphs)
                    for i in check_words(p, f"paragraphs.{n}")
-                   + check_word_tokens(p, f"paragraphs.{n}", new_claims)]
+                   + check_word_tokens(p, f"paragraphs.{n}", new_claims, section.heading)]
         problems += _problems(issues)
         if issues and (hint := token_hint(paragraphs, data.by_id, facts)):
             problems.append(hint)

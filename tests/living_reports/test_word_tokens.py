@@ -329,3 +329,137 @@ def test_a_rewrite_with_a_negated_word_fails_and_changes_nothing(ctx, fake_llm):
     assert rewrite_section(report, "s1", "regenerate", ctx) is None
     assert "negated_word" in fake_llm.prompts[-1]
     assert ctx.reports.get(report.id).version == report.version
+
+
+# --- a section that its filters narrow ------------------------------------------------------
+# A drill-down "Gross margin by Store format for Click & collect, East" had only code-written
+# text: each true sentence was rejected because it did not repeat "Click & collect" and "East".
+
+HEADING = "Gross margin by store format for Click & collect in East"
+
+
+def _claim(cid, about, fixed=(), by="Store format"):
+    return Claim.model_validate({
+        "id": cid, "kind": "extreme", "text": "t", "facts": [], "query_ref": cid.split(".")[0],
+        "params": {"fact": f"{cid}.v"}, "word": "highest", "about": about, "fixed": list(fixed),
+        "evidence": {"by": by}})
+
+
+@pytest.fixture
+def narrowed():
+    claims = [_claim("q4.top", ["Click & collect", "East", "Standard"], ["Click & collect", "East"]),
+              _claim("q4.low", ["Click & collect", "East", "Outlet"], ["Click & collect", "East"]),
+              _claim("q2.top", ["Store"], by="Channel")]
+    return {c.id: c for c in claims}
+
+
+STANDARD = "Standard had the {word:q4.top} gross margin among store formats at {fact:q4.top.v}."
+
+
+def test_a_heading_that_names_the_filter_covers_its_sentences(narrowed):
+    assert check_word_tokens(STANDARD, "p", narrowed, HEADING) == []
+
+
+def test_a_filter_that_the_heading_leaves_out_must_be_in_the_sentence(narrowed):
+    """Without it, "Standard had the highest gross margin" reads as a result for all the data."""
+    (issue,) = check_word_tokens(STANDARD, "p", narrowed, "Gross margin for Click & collect")
+    assert issue.code == "word_wrong_member"
+    assert "East" in issue.message and "Click & collect" not in issue.message
+    full = STANDARD.replace("Standard had", "In East, Standard had")
+    assert check_word_tokens(full, "p", narrowed, "Gross margin for Click & collect") == []
+
+
+def test_a_heading_does_not_replace_the_name_of_the_breakdown_member(narrowed):
+    text = "The {word:q4.top} gross margin was {fact:q4.top.v}."
+    (issue,) = check_word_tokens(text, "p", narrowed, f"Standard: {HEADING}")
+    assert issue.code == "word_wrong_member" and "Standard" in issue.message
+
+
+def test_another_member_is_still_rejected_in_a_narrowed_section(narrowed):
+    text = "Outlet had the {word:q4.top} gross margin at {fact:q4.top.v}."
+    (issue,) = check_word_tokens(text, "p", narrowed, HEADING)
+    assert issue.code == "word_wrong_member" and "names Outlet" in issue.message
+
+
+def test_the_label_of_a_breakdown_does_not_name_a_member(narrowed):
+    """The channel "Store" is not named by "store formats"; "Store" alone still names it."""
+    assert check_word_tokens(STANDARD, "p", narrowed, HEADING) == []
+    text = "In Store, Standard had the {word:q4.top} gross margin at {fact:q4.top.v}."
+    (issue,) = check_word_tokens(text, "p", narrowed, HEADING)
+    assert "names Store" in issue.message
+
+
+def test_the_label_of_a_breakdown_does_not_name_the_filter_in_a_heading():
+    claims = {"q4.top": _claim("q4.top", ["Store", "Standard"], ["Store"])}
+    (issue,) = check_word_tokens(STANDARD, "p", claims, "Gross margin by store format")
+    assert issue.code == "word_wrong_member" and "Store" in issue.message
+    assert check_word_tokens(STANDARD, "p", claims, "Store gross margin by store format") == []
+
+
+NARROWED = {"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"],
+            "filters": [{"member": "dealers.region", "op": "eq", "values": ["West"]}]}
+
+
+def _narrowed_low(ctx):
+    from living_reports.engine import Query
+    from living_reports.harness.builder import run_section
+    query = Query(**NARROWED)
+    results, facts = run_section(query, "q1", ctx)
+    claims = claims_for(query, "q1", results, facts, "Where?").claims
+    return next(c for c in by_kind(claims, "extreme") if c.params["which"] == "min")
+
+
+def _draft(low, heading):
+    text = f"{low.params['member']} had the {{word:{low.id}}} loss at {{fact:{low.params['fact']}}}."
+    return {"title": "Loss", "heading": heading, "action": None, "paragraphs": [text]}
+
+
+def test_a_claim_knows_the_values_that_the_filters_fix(ctx):
+    low = _narrowed_low(ctx)
+    assert low.fixed == ["West"]
+    assert low.about == ["West", low.params["member"]]
+
+
+def test_a_narrowed_section_is_written_by_the_model(ctx, fake_llm):
+    low = _narrowed_low(ctx)
+    fake_llm.push(routed(NARROWED), _draft(low, "Fraud loss in West"))
+    section = ctx.reports.get(answer("Where?", None, ctx).report_id).spec.sections[0]
+    assert section.narration == "model"
+    assert "covers only: West" in fake_llm.prompts[1]
+
+
+def test_the_repair_note_says_what_to_name(ctx, fake_llm):
+    low = _narrowed_low(ctx)
+    fake_llm.push(routed(NARROWED), _draft(low, "Fraud loss"), _draft(low, "Fraud loss in West"))
+    section = ctx.reports.get(answer("Where?", None, ctx).report_id).spec.sections[0]
+    assert section.narration == "model"
+    note = fake_llm.prompts[2].split("Your last answer was rejected: ")[1]
+    assert "word_wrong_member" in note and "must name West" in note
+
+
+def test_a_rewrite_counts_the_filter_in_the_heading(ctx, fake_llm):
+    from living_reports.harness.commands import rewrite_section
+    low = _narrowed_low(ctx)
+    draft = _draft(low, "Fraud loss in West")
+    fake_llm.push(routed(NARROWED), draft)
+    report = ctx.reports.get(answer("Where?", None, ctx).report_id)
+    new = {"paragraphs": [draft["paragraphs"][0].replace(" had ", " showed ")]}
+    fake_llm.push(new)
+    saved = rewrite_section(report, "s1", "regenerate", ctx)
+    assert saved is not None and any("showed" in getattr(b, "text", "") for b in saved.spec.sections[0].blocks)
+
+
+def test_the_brief_says_that_a_change_is_cited_whole():
+    """A change has no word token. A writer that restates it types "fell", which is rejected."""
+    from living_reports.harness.brief import _claim_line, _option
+    claims, facts = _claims(series_case())
+    known = facts if isinstance(facts, dict) else {f.id: f for f in facts}
+    change = by_kind(claims, "change")[0]
+    assert f"cite it whole as {{claim:{change.id}}}" in _claim_line(_option(change, known))
+    (trend,) = by_kind(claims, "trend")
+    assert "cite it whole" not in _claim_line(_option(trend, known))
+
+
+def test_the_note_on_a_typed_word_names_both_tokens():
+    (issue,) = check_words("Gross margin fell.", "p")
+    assert "{word:id}" in issue.message and "{claim:id}" in issue.message

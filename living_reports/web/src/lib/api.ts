@@ -117,6 +117,8 @@ export type Claim = {
   word?: string | null;
   /** The member labels the claim is about. */
   about?: string[];
+  /** The labels in `about` that the section's filters set. */
+  fixed?: string[];
 };
 export type Point = { label: string; value: number | string | null; formatted: string; fact_id: string };
 export type QueryView = {

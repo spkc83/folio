@@ -164,7 +164,7 @@ The certified question set is the durable asset of Folio. Each row is one pair: 
 Code computes each statement of fact. The model selects the statements and writes the sentences around them. For each section, code builds a data brief: what the query counted, a compact table, and the candidate claims. The model writes its own sentences. A value is a `{fact:id}` token, the finding word of a claim is a `{word:id}` token ("highest", "below"), and a full claim is a `{claim:id}` token. Example: "Electronics gross margin was {fact:…}, {word:…} the target of {fact:…}." shows as "Electronics gross margin was 25.70%, below the target of 35.00%." Code checks the draft against seven rules:
 
 - Each token names a known claim.
-- A sentence with a word token holds one of the claim's own values, names the claim's members and no other member, and does not negate the word.
+- A sentence with a word token holds one of the claim's own values, names the claim's members and no other member, and does not negate the word. The heading can name the values that the section's filters fix, in place of each sentence.
 - Outside a token, the text has no digit and no word of trend, rank, comparison, judgment ("worse", "missed the target"), or cause.
 - A title or a heading has no token.
 - A recommendation names the claims that it rests on.
