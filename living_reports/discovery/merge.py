@@ -21,7 +21,9 @@ def _empty(value) -> bool:
 
 
 def _unique_keys(live: dict, draft: dict, primary: list[str]) -> list[list[str]]:
-    keys = list(live.get("unique_keys") or [])
+    """The live keys and the drafted ones. A replaced primary key stays a unique key, because
+    a confirmed join can need it."""
+    keys = [k for k in (live.get("primary_key"), *(live.get("unique_keys") or [])) if k]
     keys += [k for k in draft.get("unique_keys") or [] if k not in keys]
     return [k for k in keys if k != primary]
 
@@ -75,7 +77,8 @@ def align(changes: list[NodeChange], live) -> tuple[list[NodeChange], list[tuple
     def of(kind: str) -> list:
         return [n for n in nodes.values() if n.kind == kind]
 
-    by_table = {n.payload["table"]: n.id for n in of("Dataset")}
+    # Two sources can each have a table ``main.sales``.
+    by_table = {(n.payload["source_id"], n.payload["table"]): n.id for n in of("Dataset")}
     by_column = {
         (n.payload["dataset"], n.payload["column"]): n
         for n in of("Field")
@@ -96,7 +99,7 @@ def align(changes: list[NodeChange], live) -> tuple[list[NodeChange], list[tuple
     for c in changes:
         if c.kind != "Dataset":
             continue
-        name = by_table.get(c.payload["table"], c.id)
+        name = by_table.get((c.payload["source_id"], c.payload["table"]), c.id)
         datasets[c.id] = name
         node = nodes.get(name)
         if node is not None and node.kind == "Dataset" and node.payload["table"] != c.payload["table"]:

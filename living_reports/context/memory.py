@@ -42,9 +42,9 @@ class Memory(BaseModel):
         return first_seen > self.started_at
 
 
-def _seen(info: ColumnInfo, old: SeenColumn | None, now: datetime) -> SeenColumn:
+def _seen(info: ColumnInfo, old: SeenColumn | None, now: datetime, live: str) -> SeenColumn:
     return SeenColumn(
-        type=info.type, known_type=old.known_type if old else info.type,
+        type=info.type, known_type=old.known_type if old else live or info.type,
         null_rate=info.null_rate, distinct_count=info.distinct_count, min=info.min, max=info.max,
         samples=info.samples, first_seen=old.first_seen if old else now, last_seen=now,
     )
@@ -58,7 +58,7 @@ def look(old: Memory | None, catalog: Catalog, now: datetime, modeled: dict[str,
         before = old.tables.get(info.table) if old else None
         known = before.columns if before else {}
         live = modeled.get(info.table, {})
-        columns = {c.name: _seen(c, known.get(c.name), now) for c in info.columns}
+        columns = {c.name: _seen(c, known.get(c.name), now, live.get(c.name, "")) for c in info.columns}
         for name, column in columns.items():
             if live.get(name) == column.type:
                 column.known_type = column.type

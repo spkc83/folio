@@ -22,6 +22,7 @@ from living_reports.discovery.propose import (
     with_left_out_joins,
     with_relationship_keys,
 )
+from living_reports.engine.paths import moved_paths
 from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
 from living_reports.semantic.kinds import RelationshipPayload, SourcePayload
 from living_reports.sources.base import Catalog
@@ -160,6 +161,8 @@ def propose_changes(
     extra = {c.id for c in changes if c.kind == "Relationship"
              and join_ends(RelationshipPayload(**c.payload)) in (by_code or set())}
     probes = probe_changes(claimed, model_from_changes(claimed, known), source, extra)
+    if known is not None:
+        _name_moved_paths(probes, claimed, known)
     kinds = {c.id: c.kind for c in changes}
     failed = {k: p for k, p in probes.items() if p.status == "fail"}
     dropped = [
@@ -215,6 +218,20 @@ def propose_changes(
         memory.save(store, memory.look(memory.load(store, source_id), source.introspect(),
                                        store.now(), modeled_columns(nodes, source_id)))
     return run
+
+
+def _name_moved_paths(probes: dict[str, Probe], changes: list[NodeChange], known) -> None:
+    """Say in the probe of a new join which live questions it takes over. Example: a new join
+    ``sales_regions`` replaces the path from sales over stores to regions."""
+    passed = [c for c in changes if c.id not in probes or probes[c.id].status == "pass"]
+    joins = [c for c in passed if c.kind in ("Source", "Dataset", "Field", "Relationship")]
+    for start, target, old, new in moved_paths(known, model_from_changes(joins, known)):
+        for name in new:
+            if name in probes and name not in old:
+                probes[name] = probes[name].model_copy(update={"detail": (
+                    f"{probes[name].detail.rstrip('.')}. Warning: questions about {start} by "
+                    f"{target} then use this join in place of {', '.join(old)}, so their values "
+                    "can change.")})
 
 
 def _pending_changes(store: Store) -> dict[str, list[Proposal]]:

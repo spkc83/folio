@@ -190,8 +190,18 @@ test("a check of the source posts the source and says what it found", async () =
   show();
   await screen.findByText("fraud_loss");
   await user.click(await screen.findByRole("button", { name: "Check for changes" }));
-  expect(posts[0]).toEqual({ url: "/api/model/sync", body: { source_id: "test" } });
+  expect(posts[0]).toEqual({ url: "/api/model/sync", body: { source_id: "test", include_rejected: false } });
   expect((await screen.findByRole("status")).textContent).toBe("1 change found. 2 still open.");
+  expect(screen.queryByRole("button", { name: "Show rejected changes" })).toBeNull();
+});
+
+test("a rejected change can be asked for again", async () => {
+  answer = { status: 200, body: { ...RUN, rejected_before: 1 } };
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: "Check for changes" }));
+  await user.click(await screen.findByRole("button", { name: "Show rejected changes" }));
+  expect(posts[1]).toEqual({ url: "/api/model/sync", body: { source_id: "test", include_rejected: true } });
 });
 
 test("the first check explains that it saved a baseline", () => {

@@ -231,20 +231,23 @@ def with_left_out_joins(
     """The draft with each candidate that the model left out, and the ends of those joins.
 
     A small model skips joins that the data proves. The probe is stricter with these: see
-    ``probe_changes``. A join that the draft or the live model has, in either direction, is
-    not left out.
+    ``probe_changes``. Two tables can share a key, and then each direction is its own join:
+    each shipment has an order, but not each order has a shipment.
     """
-    def pair(r) -> frozenset:
-        return frozenset({(r.from_dataset, tuple(r.from_columns)), (r.to_dataset, tuple(r.to_columns))})
+    possible = {join_ends(c) for c in candidates}
+
+    def drafted(r) -> JoinEnds:
+        a, b, x, y = join_ends(r)
+        # ``to_changes`` turns a join around when it starts at its one side.
+        return (b, a, y, x) if (a, b, x, y) not in possible and (b, a, y, x) in possible else (a, b, x, y)
 
     chosen = {d.name for d in draft.datasets}
-    known = {pair(r) for r in (*draft.relationships, *live)}
+    known = {drafted(r) for r in draft.relationships} | {join_ends(r) for r in live}
     used = {x.name for x in (*draft.metrics, *draft.ratios)}
     added = []
     for c in candidates:
-        if pair(c) in known or not chosen.issuperset((c.from_dataset, c.to_dataset)):
+        if join_ends(c) in known or not chosen.issuperset((c.from_dataset, c.to_dataset)):
             continue
-        known.add(pair(c))
         name = c.name if c.name not in used else f"{c.name}_{'_'.join(c.from_columns)}"
         added.append(DraftRelationship(**c.model_dump(exclude={"name", "origin"}), name=name))
     return (draft.model_copy(update={"relationships": [*draft.relationships, *added]}),

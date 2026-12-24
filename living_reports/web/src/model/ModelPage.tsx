@@ -39,6 +39,7 @@ export function ModelPage() {
   const [dropped, setDropped] = useState<Dropped[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rejected, setRejected] = useState(false);
 
   const refresh = () => client.invalidateQueries({ queryKey: ["model-proposals"] });
   const fail = (e: unknown) => { setMessage(null); setError(e instanceof Error ? e.message : "The request failed."); };
@@ -52,10 +53,11 @@ export function ModelPage() {
   };
   const discover = useMutation({ mutationFn: () => postJSON<DiscoveryRun>("/api/model/discover", { source_id: source }), onSuccess: afterRun, onError: fail });
   const check = useMutation({
-    mutationFn: () => postJSON<SyncRun>("/api/model/sync", { source_id: source }),
+    mutationFn: (again: boolean) => postJSON<SyncRun>("/api/model/sync", { source_id: source, include_rejected: again }),
     onSuccess: (run) => {
       setError(null);
       setMessage(syncMessage(run));
+      setRejected(run.rejected_before > 0);
       client.invalidateQueries({ queryKey: ["source-changes"] });
       client.invalidateQueries({ queryKey: ["changes"] });
     },
@@ -92,9 +94,12 @@ export function ModelPage() {
         <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => discover.mutate()}>
           {discover.isPending ? "Running discovery…" : "Run discovery"}
         </button>
-        <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => check.mutate()}>
+        <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => check.mutate(false)}>
           {check.isPending ? "Checking…" : "Check for changes"}
         </button>
+        {rejected && (
+          <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => check.mutate(true)}>Show rejected changes</button>
+        )}
         <button type="button" className="chip" disabled={!owner || busy || views.length === 0} onClick={() => confirmAll.mutate()}>Confirm all</button>
         <a className="chip" href={`/api/model/export${source ? `?source_id=${encodeURIComponent(source)}` : ""}`}>Export</a>
       </div>

@@ -55,6 +55,7 @@ class DiscoverBody(BaseModel):
 
 class SyncBody(BaseModel):
     source_id: str
+    include_rejected: bool = False
 
 
 class ConfirmBody(BaseModel):
@@ -109,7 +110,7 @@ def check_source(body: SyncBody, s: Stores = Depends(stores)) -> SyncRun:
     owner(s)
     ctx = context_for(body.source_id, s)
     try:
-        return sync(body.source_id, ctx)
+        return sync(body.source_id, ctx, include_rejected=body.include_rejected)
     except SourceError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 

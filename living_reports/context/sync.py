@@ -14,9 +14,10 @@ from living_reports.context.findings import Finding, FindingKind, find, modeled_
 from living_reports.context.memory import load, look, save
 from living_reports.discovery.merge import change_key, rejected_payloads
 from living_reports.discovery.run import fresh_catalog
+from living_reports.engine.paths import moved_paths
 from living_reports.reports.changes import ChangeItem, open_changes, reports_using, save_item
 from living_reports.reports.lineage import SYNC, SYSTEM, group_id, record
-from living_reports.semantic.model import default_label
+from living_reports.semantic.model import SemanticModel, default_label
 from living_reports.sources import SourceError
 from living_reports.sources.base import Catalog
 from living_reports.sources.registry import source_for, sources
@@ -73,8 +74,10 @@ def _current(p: Proposal, versions: dict[str, int]) -> bool:
     return p.base_version == versions.get(p.change.id, 0)
 
 
-def sync(source_id: str, ctx) -> SyncRun:
-    """Compare ``source_id`` with the live model and propose the differences."""
+def sync(source_id: str, ctx, *, include_rejected: bool = False) -> SyncRun:
+    """Compare ``source_id`` with the live model and propose the differences.
+
+    ``include_rejected`` proposes again what a person rejected before."""
     store: Store = ctx.store
     fg = store.graph
     with _lock:  # the timer and the button must not propose the same finding twice
@@ -86,8 +89,11 @@ def sync(source_id: str, ctx) -> SyncRun:
                 raise SourceError(f"{source_id} shows no tables now, so nothing was compared.")
             old = load(store, source_id)
             memory = look(old, catalog, store.now(), modeled_columns(nodes, source_id))
-            rejected = rejected_payloads(fg)
+            # A finding that waits now is not rejected, also when an older copy of it was.
+            rejected = set() if include_rejected else (
+                rejected_payloads(fg) - {change_key(p.change) for p in fg.pending()})
             findings = find(nodes, catalog, memory, rejected)
+            moved = _name_moved_paths(findings, fg.model())
             versions = {n.id: n.version for n in nodes}
             groups = _groups(store, source_id)
             held = {
@@ -133,12 +139,38 @@ def sync(source_id: str, ctx) -> SyncRun:
                     first = first or proposal.id
                 save_item(ChangeItem(
                     id=item_id, kind=f.kind, title=f.title, detail=f.detail, proposal_id=first,
-                    affected_reports=_reports(f.changes, store),
+                    affected_reports=sorted(
+                        {*_reports(f.changes, store), *_reports_across(moved.get(id(f), []), store)}),
                     subject={**f.subject, "source": source_id},
                 ), ctx)
                 run.found.append(FoundChange(kind=f.kind, title=f.title, detail=f.detail))
             save(store, memory)
     return run
+
+
+def _name_moved_paths(findings: list[Finding], model: SemanticModel) -> dict[int, list[tuple]]:
+    """Say in each finding which questions take another join after it. Example: with the join
+    on ``store_id`` gone, "by region" would mean the region of the store that ships."""
+    out = {}
+    for f in findings:
+        gone = {c.id for c in f.changes if isinstance(c, RetireChange) and c.kind == "Relationship"}
+        if not gone:
+            continue
+        after = model.model_copy(update={
+            "relationships": [r for r in model.relationships if r.name not in gone]})
+        if moved := moved_paths(model, after):
+            out[id(f)] = moved
+            f.detail += "".join(
+                f" Warning: questions about {start} by {target} then use the join {', '.join(new)} "
+                f"in place of {', '.join(old)}, so their values can change."
+                for start, target, old, new in moved)
+    return out
+
+
+def _reports_across(moved: list[tuple], store: Store) -> set[str]:
+    """The reports that read both ends of a path that moves."""
+    return {r for start, target, _, _ in moved
+            for r in set(reports_using(start, store)) & set(reports_using(target, store))}
 
 
 def _reports(changes, store: Store) -> list[str]:

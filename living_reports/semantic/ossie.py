@@ -507,6 +507,28 @@ def _lift(f: OssieField, d: OssieDataset) -> list[OssieMetric]:
     return [*parts, whole]
 
 
+def _integer_quotient(f: OssieField, types: dict[str, str]) -> bool:
+    """A quotient of two integer aggregates in a dialect that then drops the decimals."""
+    sql, dialect = _first_sql(f.expression)
+    if dialect not in DIALECTS:
+        return False
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect).unnest()
+    except (SqlglotError, RecursionError):
+        return False  # ``_lift`` or the field check gives the reason
+    if not isinstance(tree, exp.Div) or not tree.args.get("typed") or not tree.find(exp.AggFunc):
+        return False
+
+    def whole(side: exp.Expression) -> bool:
+        if side.find(exp.Avg, exp.Cast) or any(
+                not x.is_string and not x.is_int for x in side.find_all(exp.Literal)):
+            return False
+        return all(x.find_ancestor(exp.Count) or types.get(x.name) == "integer"
+                   for x in side.find_all(exp.Column))
+
+    return whole(tree.this) and whole(tree.expression)
+
+
 def unstated(doc: OssieDocument) -> dict[str, set[str]]:
     """The payload keys that ``doc`` does not state, by change id. An import keeps the live
     value of each one, so a plain document does not clear a label or a target."""
@@ -586,6 +608,11 @@ def document_to_changes(
         ds_fields: list[NodeChange] = []
         for f in d.fields:
             member = f"{d.name}.{f.name}"
+            if _integer_quotient(f, columns or {}):
+                drop(member, "MetricBinding",
+                     "Postgres divides two whole numbers without decimals, and a Folio ratio keeps "
+                     "them. Cast one side to numeric in the document.")
+                continue
             if found := _lift(f, d):
                 lifted.append((member, d.name, found))
                 continue

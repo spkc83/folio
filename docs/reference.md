@@ -325,7 +325,9 @@ A database changes after you build the model. Select **Check for changes** on th
 
 Example: a nightly load renames `sales.revenue` to `net_revenue`. The page shows "Column renamed? sales: revenue → net_revenue" and the effect "sales.revenue reads net_revenue in place of revenue". Select **Approve**. The id `sales.revenue` stays, so the metric `revenue` and its reports keep working.
 
-A rename is a guess. Folio makes it when one column goes, one column comes, the types are the same, and the statistics are similar. If two new columns are possible, Folio makes no guess. If you reject a rename, the next check proposes a removal and a new column.
+A rename is a guess. Folio makes it when one column goes, one column comes, the types are the same, and the statistics are similar. If two new columns are possible, Folio makes no guess. If you reject a rename, the next check proposes a removal and a new column. If you reject another change, later checks do not show it. Select **Show rejected changes** to propose it again.
+
+A change can move a question to another join. Example: `sales.store_id` is gone, and the join on `ship_store_id` stays. The text of the change then has the warning "questions about sales by stores then use the join sales_stores_ship in place of sales_stores, so their values can change". A new join from discovery has the same warning if it replaces a path.
 
 One approval applies every effect in the list, or none of them. A report that uses a retired metric keeps its last checked values, and its change card says that the report could not update. Old editions stay correct, because each edition reads the model of its own time.
 
@@ -347,6 +349,7 @@ To import a document, open **Import** on the model page, paste the document, and
 - A key that the document does not state keeps its live value. Example: a document with no target for `gross_margin` does not remove the target.
 - A field that holds an aggregate becomes a metric that is not certified. A ratio of two aggregates becomes three metrics. Example: `gross_margin` with the text `SUM(gross_profit) / SUM(revenue)` gives `gross_margin_numerator`, `gross_margin_denominator`, and the ratio `gross_margin`.
 - In a 0.3 document, a text field with no dimension mark becomes a dimension when the source has 2 to 50 distinct values and more than twice as many rows.
+- In the Postgres dialect, a ratio of two whole numbers is not imported. Postgres drops the decimals, and a Folio ratio keeps them. Cast one side to numeric in the document.
 - Folio does not check the database part of a table name. Example: `retail.main.sales` reads `main.sales` of the selected source.
 - A computed field must be one row expression over the columns of its dataset, with no aggregate and no subquery.
 

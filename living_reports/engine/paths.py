@@ -71,6 +71,37 @@ def join_path(model: SemanticModel, start: str, target: str, max_hops: int = 2) 
     raise OutOfScope(f"No join path from {start} to {target} within {max_hops} hops", [target])
 
 
+def moved_paths(
+    before: SemanticModel, after: SemanticModel
+) -> list[tuple[str, str, list[str], list[str]]]:
+    """Each ``(start, target, old joins, new joins)`` whose path is another one in ``after``.
+
+    A path that is new, or that ends, is left out: a question on it fails or starts to work,
+    and both are visible. A path that moves gives other values with no error.
+    """
+    old, new = ({r.name: r for r in m.relationships} for m in (before, after))
+    changed = [r for r in (*old.values(), *new.values()) if (r.name in old) != (r.name in new)]
+    every = {**old, **new}.values()
+    pairs = set()
+    for r in changed:  # a path has two steps at most, so a changed join is its first or last
+        starts = {r.from_dataset, *(x.from_dataset for x in every if x.to_dataset == r.from_dataset)}
+        ends = {r.to_dataset, *(x.to_dataset for x in every if x.from_dataset == r.to_dataset)}
+        pairs |= {(s, e) for s in starts for e in ends if s != e}
+
+    def names(model: SemanticModel, start: str, target: str) -> list[str] | None:
+        try:
+            return [j.relationship.name for j in join_path(model, start, target)]
+        except (OutOfScope, KeyError):
+            return None
+
+    out = []
+    for start, target in sorted(pairs):
+        a, b = names(before, start, target), names(after, start, target)
+        if a and b and a != b:
+            out.append((start, target, a, b))
+    return out
+
+
 def join_paths(
     model: SemanticModel, start: str, targets: Iterable[str], max_hops: int = 2
 ) -> dict[str, list[Join]]:

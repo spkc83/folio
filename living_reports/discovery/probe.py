@@ -27,8 +27,9 @@ from living_reports.sources.arrow import normalize
 from living_reports.sources.base import Catalog, TableInfo
 
 PROBE_TIMEOUT_S = 20
-# How far an estimated distinct count can be from the row count for a unique column.
-KEY_ESTIMATE = 0.15
+# An estimate of a unique column can be a third off on a small table. A column whose estimate
+# is at least this share of the rows gets the exact count.
+KEY_ESTIMATE = 0.5
 # The share of the many side's keys that the one side holds.
 MATCH_MIN = 0.5
 MATCH_GOOD = 0.95
@@ -53,7 +54,7 @@ def _near_unique(table: TableInfo) -> list[str]:
     return [
         c.name for c in table.columns
         if mappable(c) and c.distinct_count is not None and not declared_key(table, c)
-        and abs(c.distinct_count - rows) <= max(1, KEY_ESTIMATE * rows)
+        and c.distinct_count >= KEY_ESTIMATE * rows
     ]
 
 
