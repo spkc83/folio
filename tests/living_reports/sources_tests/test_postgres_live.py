@@ -84,3 +84,13 @@ def test_data_time_is_server_now(pg_source):
     first = pg_source.data_time()
     time.sleep(0.01)
     assert pg_source.data_time() > first
+
+
+def test_introspect_reads_comments(pg_source, pg_dsn, pg_fixture_tables):
+    import psycopg
+
+    with psycopg.connect(pg_dsn, autocommit=True) as conn:
+        conn.execute(f"COMMENT ON TABLE {pg_fixture_tables}.dealers IS 'All dealers'")
+        conn.execute(f"COMMENT ON COLUMN {pg_fixture_tables}.dealers.region IS 'Sales region'")
+    dealers = pg_source.introspect().table(f"{pg_fixture_tables}.dealers")
+    assert dealers.comment == "All dealers" and dealers.column("region").comment == "Sales region"

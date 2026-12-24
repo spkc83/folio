@@ -45,6 +45,11 @@ class ColumnInfo(BaseModel):
     samples: list[str] = []
     min: str | None = None
     max: str | None = None
+    # Set by discovery's exact key check. ``distinct_count`` is an estimate, so it cannot
+    # say that a column is unique. None: not measured.
+    unique: bool | None = None
+    # The database's own description of the column.
+    comment: str | None = None
 
 
 class TableInfo(BaseModel):
@@ -55,6 +60,7 @@ class TableInfo(BaseModel):
     primary_key: list[str] = []
     unique_keys: list[list[str]] = []
     foreign_keys: list[ForeignKey] = []
+    comment: str | None = None
 
     @property
     def table(self) -> str:

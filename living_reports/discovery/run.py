@@ -6,19 +6,21 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from folio_graph import GraphError, NodeChange, Proposal
+from living_reports.config import get_settings
+from living_reports.context import memory
 from living_reports.discovery.candidates import relationship_candidates
 from living_reports.discovery.draft import DiscoveryDraft, dataset_tables
 from living_reports.discovery.merge import align, change_key, merge, rejected_payloads
 from living_reports.discovery.preview import model_from_changes
-from living_reports.discovery.probe import Probe, probe_changes
+from living_reports.discovery.probe import Probe, measure_keys, probe_changes
 from living_reports.discovery.propose import (
     Dropped,
-    draft_model,
+    draft_catalog,
     to_changes,
     with_relationship_keys,
 )
 from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
-from living_reports.semantic.kinds import SourcePayload
+from living_reports.semantic.kinds import RelationshipPayload, SourcePayload
 from living_reports.sources.base import Catalog
 from living_reports.sources.registry import source_for
 from living_reports.store import Store
@@ -72,14 +74,27 @@ def discover(
     catalog = fresh_catalog(source)
     if not dataset_tables(catalog):
         raise ValueError(f"{source_id} has no table with a column that Folio can read.")
+    skipped: list[Dropped] = []
     if draft is None:
-        draft = draft_model(catalog, relationship_candidates(catalog), ctx.tier, ctx.turn_id)
+        catalog = measure_keys(catalog, source)
+        draft, skipped = draft_catalog(catalog, relationship_candidates(catalog), ctx.tier,
+                                       ctx.turn_id, get_settings().discovery_max_tables)
     payload = SourcePayload(
         name=source_id, dialect=source.dialect, supports_as_of=source.supports_as_of
     )
-    changes, dropped = to_changes(draft, catalog, payload)
-    return propose_changes(changes, source_id, ctx, by=by, reason_prefix="discovery",
-                           dropped=dropped, include_rejected=include_rejected)
+    live = ctx.store.graph.slice()
+    joins = [RelationshipPayload(**n.payload) for n in live.nodes("Relationship")]
+    changes, dropped = to_changes(draft, catalog, payload, joins)
+    # A ratio names no dataset, so one whose metric belongs to another source is found here.
+    changes, foreign = _keep_to_source(changes, source_id, live)
+    gone = {d.name for d in foreign}
+    lost = {c.id: part for c in changes for part in (c.payload.get("ratio") or {}).values()
+            if part in gone}
+    foreign += [Dropped(name=k, kind="MetricBinding", reason=f"its metric {part} was dropped")
+                for k, part in lost.items()]
+    return propose_changes([c for c in changes if c.id not in lost], source_id, ctx, by=by,
+                           reason_prefix="discovery", dropped=[*skipped, *dropped, *foreign],
+                           include_rejected=include_rejected)
 
 
 def propose_changes(
@@ -102,6 +117,9 @@ def propose_changes(
     skipped, and so is one that a person rejected before. One transaction writes the
     proposals, probes, and the run.
     """
+    # findings imports discovery.merge, so this import waits for a call.
+    from living_reports.context.findings import modeled_columns
+
     store: Store = ctx.store
     fg = store.graph
     source = source_for(source_id)
@@ -168,7 +186,8 @@ def propose_changes(
                     # The merge kept this person's edit, so they stay a proposer of it.
                     fg.reject(old.id, SYSTEM, f"replaced by run {run.id}")
                     lineage = [*who, *lineage]
-            proposal = fg.propose(change, by, reason)
+            # The version that the merge read: an edit made during the probes must refuse this.
+            proposal = fg.propose(change, by, reason, node.version if node is not None else 0)
             run.proposal_ids.append(proposal.id)
             record(store, proposal.id, lineage)
             if c.id in probes:
@@ -180,6 +199,10 @@ def propose_changes(
             "INSERT INTO discovery_runs VALUES (?, ?, ?, ?)",
             (run.id, source_id, store.ts(run.started_at), run.model_dump_json()),
         )
+        # A person now sees every table of this source, so a later check must not call them new.
+        nodes = fg.slice().nodes()
+        memory.save(store, memory.look(memory.load(store, source_id), source.introspect(),
+                                       store.now(), modeled_columns(nodes, source_id)))
     return run
 
 
@@ -309,9 +332,11 @@ def run_id_of(p: Proposal) -> str | None:
     return rest.split(" ", 1)[0] or None
 
 
-def order_key(p: Proposal) -> tuple[int, str]:
+def order_key(p: Proposal) -> tuple[int, bool, str]:
+    """Kind order, and a ratio after the metrics that it divides."""
     kind = p.change.kind
-    return (KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER), p.change.id)
+    ratio = kind == "MetricBinding" and bool(p.change.payload.get("ratio"))
+    return KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER), ratio, p.change.id
 
 
 def list_pending(store: Store) -> list[ProposalView]:

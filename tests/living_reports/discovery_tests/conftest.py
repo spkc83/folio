@@ -6,7 +6,7 @@ import pytest
 from living_reports.sources.base import Catalog, ColumnInfo, ForeignKey, TableInfo
 
 
-def _col(name, type_, distinct=None, source_type=None):
+def _col(name, type_, distinct=None, source_type=None, unique=None):
     return ColumnInfo(
         name=name,
         source_type=source_type or (type_ or "BLOB").upper(),
@@ -14,6 +14,7 @@ def _col(name, type_, distinct=None, source_type=None):
         distinct_count=distinct,
         null_rate=0.0,
         samples=[],
+        unique=unique,
     )
 
 

@@ -23,6 +23,7 @@ from living_reports.api import (
     routes_vocabulary,
 )
 from living_reports.config import get_settings
+from living_reports.context.sync import sync_all
 from living_reports.demos import get_demo
 from living_reports.fixtures import fraud_overview
 from living_reports.harness import decide
@@ -60,7 +61,19 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     for source_id, reason in (await asyncio.to_thread(_source_health)).items():
         if reason != "ok":
             log.error("source %s unavailable: %s", source_id, reason)
+    timer = asyncio.create_task(_sync_loop(get_settings().sync_minutes))
     yield
+    timer.cancel()
+
+
+async def _sync_loop(minutes: int) -> None:
+    """Check the sources on a timer (``LR_SYNC_MINUTES``). It proposes; it confirms nothing."""
+    while minutes > 0:
+        await asyncio.sleep(minutes * 60)
+        try:
+            await asyncio.to_thread(sync_all, get_store())
+        except Exception:  # noqa: BLE001 - one failed check must not end the timer
+            log.exception("The source check failed")
 
 
 def _source_health() -> dict[str, str]:

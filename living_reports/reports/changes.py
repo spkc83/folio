@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from folio_graph import Edge, GraphError, Node, NodeChange, Proposal
-from living_reports.engine import OutOfScope, Query
+from folio_graph import Edge, GraphError, Node, NodeChange, Proposal, RetireChange
+from living_reports.engine import OutOfScope, Query, QueryRejected
 from living_reports.engine.compile import compile
 from living_reports.engine.query import stored_query
 from living_reports.harness.builder import (
@@ -23,7 +23,7 @@ from living_reports.harness.claims import cross_facts, keep_stale_facts, outdate
 from living_reports.harness.commands import ref_for
 from living_reports.metrics.runner import Fact, run_query, to_facts
 from living_reports.reports.editions import Edition
-from living_reports.reports.lineage import OWN, proposers_of
+from living_reports.reports.lineage import OWN, group_id, group_of, proposers_of
 from living_reports.reports.signoff import Forbidden, Signoff
 from living_reports.reports.store import StoredReport
 from living_reports.semantic.kinds import (
@@ -45,10 +45,12 @@ from living_reports.spec.validate import validate_spec
 
 log = logging.getLogger(__name__)
 
-Kind = Literal["new_data", "new_column", "new_value", "definition", "question"]
+Kind = Literal[
+    "new_data", "new_column", "new_value", "definition", "question",
+    "renamed_column", "removed_column", "changed_type", "new_table", "removed_table",
+]
 NEW_FOR = timedelta(hours=24)
-# The reasons of proposals that code wrote: discovery, an imported file, a source check.
-MODEL_REASONS = ("discovery:", "import:", "sync:")
+_CANNOT_REFRESH = (KeyError, ValidationError, OutOfScope, QueryRejected, SourceError, GraphError)
 
 
 class ChangeItem(BaseModel):
@@ -109,7 +111,7 @@ class EditionDiff(BaseModel):
     graph_versions: tuple[int, int]
 
 
-def _save(item: ChangeItem, ctx: AskContext) -> None:
+def save_item(item: ChangeItem, ctx: AskContext) -> None:
     """Insert stamps ``detected_at``; an update keeps the stored one."""
     store = ctx.store
     with store.transaction():
@@ -149,8 +151,8 @@ def open_changes(ctx: AskContext, within_days: int = 7) -> list[ChangeItem]:
     return items
 
 
-def _reports_using(node_id: str, ctx: AskContext) -> list[str]:
-    ids = [d for d in ctx.store.graph.slice().dependents(node_id) if d.startswith("report:")]
+def reports_using(node_id: str, store) -> list[str]:
+    ids = [d for d in store.graph.slice().dependents(node_id) if d.startswith("report:")]
     return sorted(i.removeprefix("report:") for i in ids)
 
 
@@ -177,22 +179,13 @@ def _probe_model(model: SemanticModel) -> SemanticModel:
 
 
 def _profile(source_id: str, model: SemanticModel) -> dict[str, Any]:
-    """What the source holds now: the columns of the model's tables, the rows of the timed
-    dataset, and the first date of each value of each dimension."""
+    """What the source holds now: the rows of the timed dataset, and the first date of each value
+    of each dimension. ``context.sync`` compares the tables and columns."""
     source = source_for(source_id)
-    catalog = source.introspect()
     probe = _probe_model(model)
     dimensions = [
         f.id for d in model.datasets for f in d.fields if f.dimension and not f.dimension.is_time
     ]
-    types: dict[str, dict[str, str]] = {}
-    for ds in model.datasets:
-        try:
-            info = catalog.table(ds.table)
-        except KeyError:
-            continue
-        types[ds.name] = {c.name: c.source_type for c in info.columns}
-
     def run(query: Query) -> list:
         compiled = compile(query, probe, source.dialect)
         return rows_of(normalize(source.run(compiled.sql, compiled.params)))
@@ -203,7 +196,7 @@ def _profile(source_id: str, model: SemanticModel) -> dict[str, Any]:
         for member in dimensions:
             found = run(Query(metrics=["first_seen"], dimensions=[member]))
             firsts[member] = {value: first for value, first in found}
-    return {"types": types, "rows": rows, "firsts": firsts, "data_time": source.data_time()}
+    return {"rows": rows, "firsts": firsts, "data_time": source.data_time()}
 
 
 def _first_date(value: Any) -> str:
@@ -224,38 +217,10 @@ def detect(before: dict[str, Any], after: dict[str, Any], ctx: AskContext) -> li
                 kind="new_data",
                 title=f"{after['rows'] - before['rows']:,} new {timed.name} arrived",
                 detail="Reports refresh on the new data, and each new edition waits for checks.",
-                affected_reports=_reports_using(timed.name, ctx)
+                affected_reports=reports_using(timed.name, ctx.store)
                 or sorted(r.id for r in ctx.reports.list_reports() if r.query_defs),
             )
         )
-    for dataset, types in after["types"].items():
-        for column in sorted(types.keys() - before["types"].get(dataset, {}).keys()):
-            if not IDENTIFIER.match(column):
-                continue  # a name that is not a plain identifier cannot become a Field
-            payload = FieldPayload(
-                name=column,
-                dataset=dataset,
-                column=column,
-                type=field_type(types[column]) or "string",
-                dimension=DimensionSpec(),
-            )
-            proposal = ctx.store.graph.propose(
-                NodeChange(
-                    id=f"{dataset}.{column}", kind="Field", payload=payload.model_dump(mode="json")
-                ),
-                "system",
-                "A new column arrived in the data.",
-            )
-            items.append(
-                ChangeItem(
-                    id=f"{new}:new_column:{dataset}.{column}",
-                    kind="new_column",
-                    title=f"New column: {column}",
-                    detail="Approve it to make a new breakdown available.",
-                    proposal_id=proposal.id,
-                    subject={"column": column, "dataset": dataset},
-                )
-            )
     members = model.members
     for member, firsts in after["firsts"].items():
         known = before["firsts"].get(member, {})
@@ -266,7 +231,7 @@ def detect(before: dict[str, Any], after: dict[str, Any], ctx: AskContext) -> li
                     kind="new_value",
                     title=f"New {members[member].label}: {value}",
                     detail=f"First seen on {_first_date(firsts[value])}.",
-                    affected_reports=_reports_using(member, ctx),
+                    affected_reports=reports_using(member, ctx.store),
                     subject={"dimension": member, "value": str(value)},
                 )
             )
@@ -292,7 +257,7 @@ def _definition_item(ctx: AskContext) -> ChangeItem:
         kind="definition",
         title=change.title,
         detail="This changes the meaning of the metric, so it needs an owner's approval.",
-        affected_reports=_reports_using(change.metric, ctx),
+        affected_reports=reports_using(change.metric, ctx.store),
         proposal_id=proposal.id,
         subject={"metric": proposal.change.id},
     )
@@ -360,7 +325,13 @@ def _refresh_and_check(report_ids: list[str], ctx: AskContext) -> list[str]:
         report = ctx.reports.get(report_id)
         if not report or not report.query_defs:
             continue
-        if refresh_report(report, ctx):
+        try:
+            refreshed = refresh_report(report, ctx)
+        except _CANNOT_REFRESH as error:
+            # A retired metric or a changed column. The report keeps its last checked values.
+            log.warning("Report %s cannot refresh: %s", report_id, error)
+            refreshed = False
+        if refreshed:
             signoff.freeze_and_check(report_id)
         else:
             failed.append(report_id)
@@ -375,21 +346,25 @@ def advance_demo(ctx: AskContext) -> list[ChangeItem]:
     if demo_moment(ctx.store) == 2:
         return open_changes(ctx)
     model = ctx.store.graph.model()
+    from living_reports.context.sync import remember, sync
+
     before = _profile(ctx.source_id, model)
+    remember(ctx.source_id, ctx.store)
     # The source attaches the new file on its next run.
     build_demo_source(2)
     after = _profile(ctx.source_id, model)
     items = detect(before, after, ctx)
+    sync(ctx.source_id, ctx)  # new, renamed, and removed columns
     items.append(_definition_item(ctx))
     for item in items:
-        _save(item, ctx)
+        save_item(item, ctx)
     refreshed = [r.id for r in ctx.reports.list_reports() if r.tier != "exploratory"]
     failed = _refresh_and_check(refreshed, ctx)
     if failed:
         for item in items:
             if item.kind == "new_data":
                 item.attention = failed
-                _save(item, ctx)
+                save_item(item, ctx)
     _save_certified_changes(ctx)
     return open_changes(ctx)
 
@@ -410,7 +385,7 @@ def _save_certified_changes(ctx: AskContext) -> None:
                 "AND json_extract(payload, '$.subject.certified_id') = ?",
                 [item.id, item.subject["certified_id"]],
             )
-            _save(item, ctx)
+            save_item(item, ctx)
 
 
 class NoImpactPreview(Exception):
@@ -434,7 +409,7 @@ def impact(proposal: Proposal, ctx: AskContext) -> Impact:
         raise NoImpactPreview(f"This metric definition is not valid: {error}") from error
     after = to_facts(preview, "after")[0]
     return Impact(
-        reports=_reports_using(change.id, ctx),
+        reports=reports_using(change.id, ctx.store),
         before=FactValue(label=before.label, value=before.value, formatted=before.formatted),
         after=FactValue(label=after.label, value=after.value, formatted=after.formatted),
     )
@@ -453,26 +428,49 @@ def confirm_proposal(
     The confirm is committed first. If the follow-up cannot get its source, it is skipped
     with a warning: the decision stands, and the next refresh catches up.
     """
-    if by in proposers_of(store, proposal):
-        raise Forbidden(OWN)
-    _refuse_outdated(proposal, store)
+    group = group_of(store, proposal)
+    for p in group:
+        if by in proposers_of(store, p):
+            raise Forbidden(OWN)
     change = proposal.change
     was_live = isinstance(change, NodeChange) and store.graph.slice().node(change.id) is not None
+    # Read before the confirm: a retired node leads to no report afterward.
+    affected = sorted({r for p in group for r in reports_using(p.change.id, store)})
     with store.transaction():
-        entity = store.graph.confirm(proposal.id, by)
+        for p in group:
+            _refuse_outdated(p, store)
+        entity = {p.id: store.graph.confirm(p.id, by) for p in _in_order(group, store)}[proposal.id]
     try:
         ctx = context()
     except SourceError as error:
         log.warning("The follow-up of proposal %s is skipped: %s", proposal.id, error)
         return entity
-    apply_confirmed(store.graph.proposal(proposal.id) or proposal, ctx, refresh=was_live)
+    done = store.graph.proposal(proposal.id) or proposal
+    if group_id(proposal) is None:
+        apply_confirmed(done, ctx, refresh=was_live)
+    else:
+        _apply(affected, {p.id for p in group}, ctx)
     return entity
 
 
+def _in_order(group: list[Proposal], store):
+    """The updates, then each retire when nothing live uses its node any more. Yields one at a
+    time: what may retire next depends on what the caller confirmed."""
+    kinds = ("Source", "Dataset", "Field", "Relationship", "MetricBinding")
+    yield from sorted((p for p in group if isinstance(p.change, NodeChange)),
+                      key=lambda p: (kinds.index(p.change.kind), p.change.id))
+    left = [p for p in group if isinstance(p.change, RetireChange)]
+    while left:
+        # With none free, the confirm of the first one raises and names what uses it.
+        free = next((p for p in left if not store.graph.blockers(p.change.id)), left[0])
+        left.remove(free)
+        yield free
+
+
 def _refuse_outdated(proposal: Proposal, store) -> None:
-    """A machine's proposal holds the whole payload. When the node changed after the proposal,
-    a confirm would undo that change, so it is refused."""
-    if proposal.base_version is None or not proposal.reason.startswith(MODEL_REASONS):
+    """A proposal holds the whole payload. When the node changed after the proposal, a confirm
+    would undo that change, so it is refused."""
+    if proposal.base_version is None or not isinstance(proposal.change, NodeChange | RetireChange):
         return
     node = store.graph.slice().node(proposal.change.id)
     if (node.version if node is not None else 0) != proposal.base_version:
@@ -485,23 +483,36 @@ def _refuse_outdated(proposal: Proposal, store) -> None:
 def reject_proposal(proposal: Proposal, by: str, note: str, store) -> Proposal:
     """Reject one proposal. Every reject path goes through here; no proposer of the
     proposal's lineage may reject it. The caller checks the role."""
-    if by in proposers_of(store, proposal):
+    group = group_of(store, proposal)
+    if any(by in proposers_of(store, p) for p in group):
         raise Forbidden(OWN)
-    return store.graph.reject(proposal.id, by, note)
+    with store.transaction():
+        closed = {p.id: store.graph.reject(p.id, by, note) for p in group}
+        # A card with nothing left to decide is done.
+        for item_id, payload in store.rows("SELECT id, payload FROM changes WHERE status = 'open'"):
+            if ChangeItem.model_validate_json(payload).proposal_id in closed:
+                store.execute(
+                    "UPDATE changes SET status = 'done', "
+                    "payload = json_set(payload, '$.status', 'done') WHERE id = ?", [item_id])
+    return closed[proposal.id]
 
 
 def apply_confirmed(proposal: Proposal, ctx: AskContext, refresh: bool = True) -> None:
     """Carry an approved change into the affected reports, then close its change item."""
-    failed = _refresh_and_check(_reports_using(proposal.change.id, ctx), ctx) if refresh else []
+    _apply(reports_using(proposal.change.id, ctx.store) if refresh else [], {proposal.id}, ctx)
+
+
+def _apply(report_ids: list[str], proposal_ids: set[str], ctx: AskContext) -> None:
+    failed = _refresh_and_check(report_ids, ctx) if report_ids else []
     for item in open_changes(ctx):
-        if item.proposal_id != proposal.id or item.status != "open":
+        if item.proposal_id not in proposal_ids or item.status != "open":
             continue
         if failed:
             # The decision is made, but these reports still use the old definition.
             item.attention, item.proposal_id = failed, None
         else:
             item.status = "done"
-        _save(item, ctx)
+        save_item(item, ctx)
     _save_certified_changes(ctx)
 
 

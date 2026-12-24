@@ -1,7 +1,8 @@
 """Relationship candidates from a catalog: declared foreign keys, then name matches.
 
 A name match is a hint for the model and for a person, never a fact. Every relationship
-that reaches the graph passes a uniqueness probe on the real data first.
+that reaches the graph passes a probe on the real data first: its one side is unique, and
+its values match.
 """
 from typing import Literal
 
@@ -11,6 +12,7 @@ from living_reports.sources.base import Catalog, ColumnInfo, TableInfo
 
 DECLARED = 1.0
 NAME_MATCH = 0.6
+SUFFIX_MATCH = 0.4
 
 
 class RelationshipCandidate(BaseModel):
@@ -23,12 +25,42 @@ class RelationshipCandidate(BaseModel):
     origin: Literal["declared", "name"]
 
 
-def _unique(table: TableInfo, column: ColumnInfo) -> bool:
-    return (
-        column.distinct_count is not None
-        and table.row_count is not None
-        and column.distinct_count == table.row_count
-    )
+def is_unique(table: TableInfo, column: ColumnInfo) -> bool:
+    """A declared key, or a column that the exact check found unique. The estimated distinct
+    count is no evidence: a unique column of 120 rows can have an estimate of 121."""
+    return declared_key(table, column) or column.unique is True
+
+
+def declared_key(table: TableInfo, column: ColumnInfo) -> bool:
+    return table.primary_key == [column.name] or [column.name] in table.unique_keys
+
+
+def _id_names(table: str) -> set[str]:
+    """The names that another table gives to this table's ``id``."""
+    return {f"{stem}_id" for stem in (table, table.removesuffix("s"))}
+
+
+def _suffixes(column: str) -> list[str]:
+    """``ship_store_id`` -> ``store_id``. One word is no suffix: ``id`` or ``name`` would
+    match a column of almost every table."""
+    words = column.split("_")
+    return ["_".join(words[i:]) for i in range(1, len(words) - 1)]
+
+
+def join_role(from_columns: list[str], to_dataset: str, to_columns: list[str]) -> str | None:
+    """What the many side calls this join: ``ship`` for ``ship_store_id`` -> ``store_id``.
+
+    ``None`` when each column has the name of the key itself. A column with an unrelated
+    name is its own role.
+    """
+    for column, key in zip(from_columns, to_columns):
+        names = {key} | (_id_names(to_dataset) if key == "id" else set())
+        if column in names:
+            continue
+        roles = [column.removesuffix(f"_{n}") for n in sorted(names - {"id"}, key=len, reverse=True)
+                 if column.endswith(f"_{n}")]
+        return next((r for r in roles if r), column)
+    return None
 
 
 def _targets(catalog: Catalog) -> tuple[dict[str, list[TableInfo]], dict[str, list[TableInfo]]]:
@@ -41,19 +73,18 @@ def _targets(catalog: Catalog) -> tuple[dict[str, list[TableInfo]], dict[str, li
     same: dict[str, list[TableInfo]] = {}
     ident: dict[str, list[TableInfo]] = {}
     for t in catalog.tables:
-        names = set(t.primary_key[:1]) if len(t.primary_key) == 1 else set()
-        names |= {c.name for c in t.columns if _unique(t, c)}
+        names = [c.name for c in t.columns if is_unique(t, c)]
         for name in names:
             same.setdefault(name, []).append(t)
-        id_col = next((c for c in t.columns if c.name == "id"), None)
-        if id_col is not None and (t.primary_key == ["id"] or _unique(t, id_col)):
-            for stem in {t.name, t.name.removesuffix("s")}:
-                ident.setdefault(f"{stem}_id", []).append(t)
+        if "id" in names:
+            for name in _id_names(t.name):
+                ident.setdefault(name, []).append(t)
     return same, ident
 
 
 def relationship_candidates(catalog: Catalog) -> list[RelationshipCandidate]:
-    """Declared keys first (confidence 1.0), then name matches (0.6), by name within each."""
+    """Declared keys first (confidence 1.0), then equal names (0.6), then names that only end
+    with the key's name (0.4), by name within each."""
     names = {t.table: t.name for t in catalog.tables}
     found: dict[str, RelationshipCandidate] = {}
     declared: set[tuple[str, str, tuple[str, ...]]] = set()
@@ -74,19 +105,29 @@ def relationship_candidates(catalog: Catalog) -> list[RelationshipCandidate]:
                 confidence=DECLARED, origin="declared",
             ))
     same, ident = _targets(catalog)
+    matched: set[tuple[str, str, str]] = set()
+
+    def match(table: TableInfo, column: str, key: str, confidence: float) -> None:
+        targets = [(t, [key]) for t in same.get(key, [])]
+        targets += [(t, ["id"]) for t in ident.get(key, [])]
+        for target, to_columns in targets:
+            join = (table.name, target.name, column)
+            if target is table or join in matched or (*join[:2], (column,)) in declared:
+                continue
+            matched.add(join)
+            add(RelationshipCandidate(
+                name=f"{table.name}_{target.name}", from_dataset=table.name,
+                to_dataset=target.name, from_columns=[column], to_columns=to_columns,
+                confidence=confidence, origin="name",
+            ))
+
+    # All equal names first, so the equal name gets the plain relationship name.
     for table in catalog.tables:
         for column in table.columns:
-            if column.name == "id":
-                continue  # a table's own id names that table, not another one
-            matches = [(t, [column.name]) for t in same.get(column.name, [])]
-            seen = {id(t) for t, _ in matches}
-            matches += [(t, ["id"]) for t in ident.get(column.name, []) if id(t) not in seen]
-            for target, to_columns in matches:
-                if target is table or (table.name, target.name, (column.name,)) in declared:
-                    continue
-                add(RelationshipCandidate(
-                    name=f"{table.name}_{target.name}", from_dataset=table.name,
-                    to_dataset=target.name, from_columns=[column.name], to_columns=to_columns,
-                    confidence=NAME_MATCH, origin="name",
-                ))
+            if column.name != "id":  # a table's own id names that table, not another one
+                match(table, column.name, column.name, NAME_MATCH)
+    for table in catalog.tables:
+        for column in table.columns:
+            for key in _suffixes(column.name):
+                match(table, column.name, key, SUFFIX_MATCH)
     return sorted(found.values(), key=lambda c: (-c.confidence, c.name))

@@ -3,9 +3,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   DEMO_ROLES, currentUser, getJSON, postJSON,
-  type ConfirmResult, type DiscoveryRun, type Dropped, type ImportResult, type ProposalView,
+  type ConfirmResult, type DiscoveryRun, type Dropped, type ImportResult, type ProposalView, type SourceChange, type SyncRun,
 } from "../lib/api";
 import { ProposalRow } from "./ProposalRow";
+import { SourceChangeCard } from "./SourceChangeCard";
 
 const GROUPS: [string, string][] = [
   ["Source", "Sources"], ["Dataset", "Datasets"], ["Field", "Fields"],
@@ -13,12 +14,25 @@ const GROUPS: [string, string][] = [
 ];
 type SourcesState = { sources: { id: string; dialect: string }[]; demo_moment: number | null };
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** What a check found, in one line. */
+export function syncMessage(run: SyncRun): string {
+  if (run.baseline && run.found.length === 0) return "Folio saved how this source looks now. The next check reports what changed after this.";
+  const parts = [run.found.length ? `${count(run.found.length, "change")} found.` : "No new changes."];
+  if (run.still_open) parts.push(`${run.still_open} still open.`);
+  if (run.withdrawn) parts.push(`${run.withdrawn} withdrawn, because the source changed again.`);
+  if (run.rejected_before) parts.push(`${run.rejected_before} not shown, because an owner rejected the same change before.`);
+  return parts.join(" ");
+}
+
 /** The model page: proposals from discovery or import, each with its probe, for a person to confirm. */
 export function ModelPage() {
   const client = useQueryClient();
   const owner = DEMO_ROLES[currentUser()] === "owner";
   const proposals = useQuery({ queryKey: ["model-proposals"], queryFn: () => getJSON<ProposalView[]>("/api/model/proposals") });
   const sources = useQuery({ queryKey: ["sources"], queryFn: () => getJSON<SourcesState>("/api/sources") });
+  const changes = useQuery({ queryKey: ["source-changes"], queryFn: () => getJSON<SourceChange[]>("/api/model/source-changes") });
   const [chosen, setChosen] = useState("");
   const source = chosen || sources.data?.sources?.[0]?.id || "";
   const [document, setDocument] = useState("");
@@ -31,10 +45,22 @@ export function ModelPage() {
   const afterRun = (run: DiscoveryRun) => {
     setError(null);
     setDropped(run.dropped);
-    setMessage(`${run.proposal_ids.length} proposed, ${run.skipped.length} already in the model, ${run.dropped.length} dropped.`);
+    const kept = run.kept?.length ? ` The confirmed formula stays for: ${run.kept.join(", ")}.` : "";
+    const before = run.rejected_before?.length ? ` ${run.rejected_before.length} not proposed, because an owner rejected the same item before.` : "";
+    setMessage(`${run.proposal_ids.length} proposed, ${run.skipped.length} already in the model, ${run.dropped.length} dropped.${kept}${before}`);
     refresh();
   };
   const discover = useMutation({ mutationFn: () => postJSON<DiscoveryRun>("/api/model/discover", { source_id: source }), onSuccess: afterRun, onError: fail });
+  const check = useMutation({
+    mutationFn: () => postJSON<SyncRun>("/api/model/sync", { source_id: source }),
+    onSuccess: (run) => {
+      setError(null);
+      setMessage(syncMessage(run));
+      client.invalidateQueries({ queryKey: ["source-changes"] });
+      client.invalidateQueries({ queryKey: ["changes"] });
+    },
+    onError: fail,
+  });
   const importDoc = useMutation({
     mutationFn: () => postJSON<ImportResult>("/api/model/import", { source_id: source, document }),
     onSuccess: (r) => afterRun(r.run), onError: fail,
@@ -48,8 +74,9 @@ export function ModelPage() {
     },
     onError: fail,
   });
-  const busy = discover.isPending || importDoc.isPending || confirmAll.isPending;
+  const busy = discover.isPending || importDoc.isPending || confirmAll.isPending || check.isPending;
   const views = proposals.data ?? [];
+  const found = changes.data ?? [];
 
   return (
     <main className="page model-page">
@@ -65,6 +92,9 @@ export function ModelPage() {
         <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => discover.mutate()}>
           {discover.isPending ? "Running discovery…" : "Run discovery"}
         </button>
+        <button type="button" className="chip" disabled={!owner || busy || !source} onClick={() => check.mutate()}>
+          {check.isPending ? "Checking…" : "Check for changes"}
+        </button>
         <button type="button" className="chip" disabled={!owner || busy || views.length === 0} onClick={() => confirmAll.mutate()}>Confirm all</button>
         <a className="chip" href={`/api/model/export${source ? `?source_id=${encodeURIComponent(source)}` : ""}`}>Export</a>
       </div>
@@ -79,7 +109,14 @@ export function ModelPage() {
       {message && <p className="meta" role="status">{message}</p>}
       {error && <p className="row-error" role="alert">{error}</p>}
       {proposals.isError && <p className="row-error" role="alert">The proposals cannot be read now. Reload the page to try again.</p>}
-      {proposals.isSuccess && views.length === 0 && (
+      {changes.isError && <p className="row-error" role="alert">The changes in the source cannot be read now. Reload the page to try again.</p>}
+      {found.length > 0 && (
+        <section>
+          <h2 className="heading">Changes in the source</h2>
+          {found.map((c) => <SourceChangeCard key={c.proposal_id} change={c} owner={owner} />)}
+        </section>
+      )}
+      {proposals.isSuccess && views.length === 0 && found.length === 0 && (
         <p className="meta">No proposals. Run discovery on a source, or import an Ossie document.</p>
       )}
       {GROUPS.map(([kind, heading]) => {

@@ -6,7 +6,7 @@ import pytest
 
 from living_reports.harness.builder import AskContext
 from living_reports.reports.certified import definitions_hash
-from living_reports.reports.changes import ChangeItem, _save, open_changes
+from living_reports.reports.changes import ChangeItem, open_changes, save_item
 from living_reports.reports.digest import build_digest
 from living_reports.reports.store import ReportStore
 
@@ -40,7 +40,7 @@ def certify_row(store, cid="c1", question="Where is fraud loss concentrated?"):
 
 
 def test_new_for_twenty_four_hours(ctx, clock):
-    _save(item("a", "new_data"), ctx)
+    save_item(item("a", "new_data"), ctx)
     clock[0] = T0 + timedelta(hours=23, minutes=59)
     [listed] = open_changes(ctx)
     assert listed.detected_at == T0 and listed.is_new is True
@@ -49,15 +49,15 @@ def test_new_for_twenty_four_hours(ctx, clock):
 
 
 def test_update_keeps_the_first_detected_at(ctx, clock):
-    _save(item("a", "new_data"), ctx)
+    save_item(item("a", "new_data"), ctx)
     clock[0] = T0 + timedelta(hours=2)
-    _save(item("a", "new_data", attention=["r1"]), ctx)
+    save_item(item("a", "new_data", attention=["r1"]), ctx)
     [listed] = open_changes(ctx)
     assert listed.detected_at == T0 and listed.attention == ["r1"]
 
 
 def test_is_new_is_not_stored(ctx, store):
-    _save(item("a", "new_data"), ctx)
+    save_item(item("a", "new_data"), ctx)
     payload = json.loads(store.row("SELECT payload FROM changes")[0])
     assert "is_new" not in payload and payload["detected_at"]
 
@@ -76,10 +76,10 @@ def test_old_change_items_are_not_new(ctx, store):
 def test_digest_ranks_and_suggests(ctx, store):
     certify_row(store)
     certify_row(store, "c2", "How many orders?")
-    _save(item("d1", "new_data", ["r1"]), ctx)
-    _save(item("d2", "definition", ["r1", "r2"], subject={"metric": "fraud_loss"}), ctx)
-    _save(item("d3", "new_value", subject={"dimension": "orders.sales_channel", "value": "Marketplace"}), ctx)
-    _save(item("d4", "question", ["r1"], subject={"certified_id": "c1"}), ctx)
+    save_item(item("d1", "new_data", ["r1"]), ctx)
+    save_item(item("d2", "definition", ["r1", "r2"], subject={"metric": "fraud_loss"}), ctx)
+    save_item(item("d3", "new_value", subject={"dimension": "orders.sales_channel", "value": "Marketplace"}), ctx)
+    save_item(item("d4", "question", ["r1"], subject={"certified_id": "c1"}), ctx)
     digest = build_digest(ctx)
     assert [c.kind for c in digest.top_changes] == ["definition", "question", "new_data", "new_value"]
     assert digest.until == T0 and digest.since == T0 - timedelta(days=7)
@@ -94,16 +94,16 @@ def test_digest_ranks_and_suggests(ctx, store):
 
 
 def test_digest_ties_rank_by_reach_then_order(ctx):
-    _save(item("a", "new_data", ["r1"]), ctx)
-    _save(item("b", "new_data", ["r1", "r2"]), ctx)
-    _save(item("c", "new_data", ["r3"]), ctx)
+    save_item(item("a", "new_data", ["r1"]), ctx)
+    save_item(item("b", "new_data", ["r1", "r2"]), ctx)
+    save_item(item("c", "new_data", ["r3"]), ctx)
     assert [c.id for c in build_digest(ctx).top_changes] == ["b", "a", "c"]
 
 
 def test_digest_window_excludes_old_items(ctx, clock):
-    _save(item("old", "new_data"), ctx)
+    save_item(item("old", "new_data"), ctx)
     clock[0] = T0 + timedelta(days=7, seconds=1)
-    _save(item("fresh", "new_value", subject={"dimension": "region", "value": "North"}), ctx)
+    save_item(item("fresh", "new_value", subject={"dimension": "region", "value": "North"}), ctx)
     digest = build_digest(ctx)
     assert [c.id for c in digest.top_changes] == ["fresh"]
     assert [q.question for q in digest.suggested_questions] == ["Fraud loss for North"]
@@ -115,7 +115,7 @@ def test_digest_is_empty_without_changes(ctx):
 
 
 def test_an_old_subject_with_a_bare_dimension_suggests_a_member_query(ctx):
-    _save(item("old", "new_value", subject={"dimension": "region", "value": "North"}), ctx)
+    save_item(item("old", "new_value", subject={"dimension": "region", "value": "North"}), ctx)
     [suggestion] = build_digest(ctx).suggested_questions
     assert suggestion.query["filters"] == [
         {"member": "dealers.region", "op": "eq", "values": ["North"]}]

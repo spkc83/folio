@@ -199,15 +199,17 @@ class DuckDBSource:
 
     def _introspect(self, cursor: duckdb.DuckDBPyConnection) -> Catalog:
         db = _literal(_DB)
-        names = cursor.execute(
-            f"SELECT schema_name, table_name FROM duckdb_tables() "
+        listed = cursor.execute(
+            f"SELECT schema_name, table_name, comment FROM duckdb_tables() "
             f"WHERE database_name = {db} AND NOT internal "
-            f"UNION ALL SELECT schema_name, view_name FROM duckdb_views() "
+            f"UNION ALL SELECT schema_name, view_name, comment FROM duckdb_views() "
             f"WHERE database_name = {db} AND NOT internal ORDER BY 1, 2"
         ).fetchall()
+        names = [(schema, table) for schema, table, _ in listed]
+        comments = {(schema, table): comment for schema, table, comment in listed}
         columns: dict[tuple[str, str], list[ColumnInfo]] = {}
-        for schema, table, column, data_type, nullable in cursor.execute(
-            f"SELECT schema_name, table_name, column_name, data_type, is_nullable "
+        for schema, table, column, data_type, nullable, comment in cursor.execute(
+            f"SELECT schema_name, table_name, column_name, data_type, is_nullable, comment "
             f"FROM duckdb_columns() WHERE database_name = {db} "
             f"ORDER BY schema_name, table_name, column_index"
         ).fetchall():
@@ -217,6 +219,7 @@ class DuckDBSource:
                     source_type=data_type,
                     type=field_type(data_type),
                     nullable=bool(nullable),
+                    comment=comment or None,
                 )
             )
         keys: dict[tuple[str, str], dict[str, Any]] = {}
@@ -260,6 +263,7 @@ class DuckDBSource:
                     primary_key=entry["pk"],
                     unique_keys=entry["uk"],
                     foreign_keys=entry["fk"],
+                    comment=comments.get((schema, table)) or None,
                 )
             )
         return Catalog(

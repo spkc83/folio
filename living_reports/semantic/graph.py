@@ -168,9 +168,13 @@ class FolioGraph:
             return self.graph.confirm(proposal.id, by, valid_from=valid_from)
 
     def propose(
-        self, change: NodeChange | EdgeChange | RetireChange, by: str, reason: str
+        self,
+        change: NodeChange | EdgeChange | RetireChange,
+        by: str,
+        reason: str,
+        base_version: int | None = None,
     ) -> Proposal:
-        return self.graph.propose(change, by, reason)
+        return self.graph.propose(change, by, reason, base_version)
 
     def confirm(
         self, proposal_id: str, by: str, valid_from: datetime | None = None
@@ -294,8 +298,7 @@ class FolioGraph:
 
         Limits: the model is read now and when the node starts, so a dated change to another
         node that breaks this one later is not found. When the model cannot be read at all (a
-        retired field that a metric still names), no rule runs. No API path retires a node or
-        dates a change."""
+        retired field that a metric still names), no rule runs. No API path dates a change."""
         node = event["entity"]
         if not isinstance(node, Node) or node.kind not in MODEL_KINDS:
             return

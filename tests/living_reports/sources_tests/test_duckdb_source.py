@@ -111,6 +111,21 @@ def test_introspect_declared_keys(tmp_path):
     s.close()
 
 
+def test_introspect_comments(tmp_path):
+    path = tmp_path / "comments.duckdb"
+    with duckdb.connect(str(path)) as conn:
+        conn.execute("CREATE TABLE d(id INTEGER, plain INTEGER)")
+        conn.execute("CREATE VIEW v AS SELECT id FROM d")
+        conn.execute("COMMENT ON TABLE d IS 'All dealers'")
+        conn.execute("COMMENT ON VIEW v IS 'A view'")
+        conn.execute("COMMENT ON COLUMN d.id IS 'The dealer number'")
+    s = DuckDBSource("comments", path)
+    d = s.introspect().table("main.d")
+    assert d.comment == "All dealers" and s.introspect().table("main.v").comment == "A view"
+    assert d.column("id").comment == "The dealer number" and d.column("plain").comment is None
+    s.close()
+
+
 def test_data_time_is_the_file_time(source, duck_file):
     expected = datetime.fromtimestamp(duck_file.stat().st_mtime, timezone.utc).replace(
         tzinfo=None

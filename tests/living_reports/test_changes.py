@@ -173,7 +173,7 @@ def test_new_items_carry_detected_at_and_is_new(client, fake_llm, rid):
     value = by_kind(items, "new_value")[0]
     assert value["subject"] == {"dimension": "orders.sales_channel", "value": "Marketplace"}
     assert by_kind(items, "new_column")[0]["subject"] == {
-        "column": "contract_length_months", "dataset": "orders"}
+        "column": "contract_length_months", "dataset": "orders", "source": "duckdb_demo"}
     assert by_kind(items, "definition")[0]["subject"] == {"metric": "fraud_loss"}
     assert by_kind(items, "new_data")[0]["subject"] == {}
 

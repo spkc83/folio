@@ -269,7 +269,7 @@ export function setCurrentUser(user: string): void {
 }
 
 export type ChangeItem = {
-  id: string; kind: "new_data" | "new_column" | "new_value" | "definition" | "question"; title: string; detail: string;
+  id: string; kind: "new_data" | "new_column" | "new_value" | "definition" | "question" | "renamed_column" | "removed_column" | "changed_type" | "new_table" | "removed_table"; title: string; detail: string;
   affected_reports: string[]; status: string; proposal_id: string | null; attention?: string[];
   is_new?: boolean; detected_at?: string | null; subject?: Record<string, string>;
 };
@@ -301,7 +301,11 @@ export type ProposalView = {
   probe: Probe | null; run_id: string | null; kind: string; node_id: string; summary: string;
 };
 export type Dropped = { name: string; kind: string; reason: string };
-export type DiscoveryRun = { id: string; source_id: string; proposal_ids: string[]; dropped: Dropped[]; skipped: string[] };
+export type DiscoveryRun = { id: string; source_id: string; proposal_ids: string[]; dropped: Dropped[]; skipped: string[]; kept?: string[]; rejected_before?: string[] };
+/** A check of a source: what changed in it since the last look. */
+export type SyncRun = { source_id: string; baseline: boolean; found: { kind: string; title: string; detail: string }[]; still_open: number; withdrawn: number; rejected_before: number };
+/** One change in a source that waits for a decision, with every effect of approving it. */
+export type SourceChange = { proposal_id: string; title: string; detail: string; effects: string[]; affected_reports: string[] };
 export type ConfirmResult = { confirmed: string[]; failed: [string, string][] };
 export type ImportResult = { run: DiscoveryRun; dropped: Dropped[] };
 

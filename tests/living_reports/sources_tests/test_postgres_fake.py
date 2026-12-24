@@ -4,6 +4,7 @@ from datetime import datetime
 import psycopg
 import pytest
 
+from living_reports.engine.check import parse_select
 from living_reports.sources import data_time_of, rows_of, truncated
 from living_reports.sources import postgres as pg
 from living_reports.sources.postgres import PostgresSource
@@ -48,6 +49,9 @@ class FakeConn:
             return [("public", "orders")]
         if "information_schema.columns" in sql:
             return [("public", "orders", "order_id", "text", "NO")]
+        if "col_description" in sql:
+            return [("public", "orders", None, "One row per order"),
+                    ("public", "orders", "order_id", "The order number")]
         if "reltuples" in sql:
             return [("public", "orders", 3000.0)]
         if sql.startswith("SELECT * FROM ("):
@@ -106,3 +110,14 @@ def test_introspect_is_cached_counts_from_reltuples_and_has_a_timeout(sent, monk
     source.refresh()
     source.introspect()
     assert len(connects) == 3
+
+
+def test_introspect_reads_comments_in_one_statement(sent):
+    log, _ = sent
+    orders = PostgresSource("wh", "postgresql://u@h/db").introspect().table("public.orders")
+    assert orders.comment == "One row per order"
+    assert orders.column("order_id").comment == "The order number"
+    asked = [s for s, _ in log if "col_description" in s]
+    assert len(asked) == 1 and "obj_description(c.oid, 'pg_class')" in asked[0]
+    assert "'information_schema'" in asked[0]
+    parse_select(asked[0], "postgres")

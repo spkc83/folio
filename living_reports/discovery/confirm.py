@@ -65,8 +65,7 @@ def confirm_proposals(ids: list[str] | None, by: str, store: Store) -> ConfirmRe
         missing = [pid for pid, p in found.items() if p is None]
     result = ConfirmResult(confirmed=[], failed=[(pid, NO_SUCH) for pid in missing])
     todo = sorted(chosen, key=order_key)
-    # Kind order puts every endpoint first, except a metric built on another metric (a
-    # ratio): one more pass confirms what waited on an item confirmed in this call.
+    # This order puts every endpoint first, except a ratio of another ratio: one more pass confirms what waited on an item confirmed in this call.
     while todo:
         waiting: list[tuple[Proposal, str]] = []
         progress = False
@@ -127,7 +126,7 @@ def rename_proposal(pid: str, label: str, by: str, store: Store) -> Proposal:
         fg.reject(pid, by, f"{RENAMED}{label}")
         lineage = proposers_of(store, old)
         reason = f"{_base(old.reason)} (renamed by {by}; proposed by {lineage[0]})"
-        new = fg.propose(change, by, reason)
+        new = fg.propose(change, by, reason, old.base_version)
         record(store, new.id, [*lineage, by])
         store.execute(
             "UPDATE discovery_probes SET proposal_id = ? WHERE proposal_id = ?", (new.id, pid)

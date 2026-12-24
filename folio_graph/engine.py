@@ -65,9 +65,16 @@ class Graph:
     # Changes -------------------------------------------------------------------------
 
     def propose(
-        self, change: NodeChange | EdgeChange | RetireChange, by: str, reason: str
+        self,
+        change: NodeChange | EdgeChange | RetireChange,
+        by: str,
+        reason: str,
+        base_version: int | None = None,
     ) -> Proposal:
-        """Validate a change now and keep it as a candidate. A candidate changes no read."""
+        """Validate a change now and keep it as a candidate. A candidate changes no read.
+
+        ``base_version`` is the version that the caller read to make the change. Default: the
+        live version now."""
         now = self.clock()
         candidate: Node | Edge | None = None
         base = None
@@ -104,7 +111,7 @@ class Graph:
             reason=reason,
             proposed_by=by,
             created_at=now,
-            base_version=base,
+            base_version=base if base_version is None else base_version,
         )
         with self.backend.transaction() as w:
             w.save_proposal(proposal)

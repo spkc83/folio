@@ -304,6 +304,7 @@ rect.brush { fill: var(--wash); fill-opacity: .5; stroke: var(--accent); stroke-
 .home-nav { display: flex; justify-content: flex-end; margin: 0; }
 .model-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0 12px; }
 .model-import textarea { display: block; width: 100%; box-sizing: border-box; font: 13px/1.4 ui-monospace, monospace; margin: 8px 0; }
+.effects { margin: 6px 0; padding-left: 18px; font-size: 14px; }
 .model-page td.actions { white-space: nowrap; }
 .model-page td.actions form { display: inline-flex; gap: 6px; align-items: center; }
 .probe.pass [role="img"] { color: var(--ok); }

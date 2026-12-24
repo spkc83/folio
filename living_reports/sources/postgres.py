@@ -190,7 +190,7 @@ class PostgresSource:
         """Tables, columns, keys, estimated row counts, and ``pg_stats`` statistics.
 
         One statement each for the tables, the columns, the keys, the row counts
-        (``pg_class.reltuples``, which ``ANALYZE`` keeps), and the statistics. Views have no
+        (``pg_class.reltuples``, which ``ANALYZE`` keeps), the statistics, and the comments. Views have no
         row count and no ``pg_stats`` rows. The catalog is kept for ``CATALOG_TTL_S``.
         """
         with self._catalog_lock:
@@ -277,6 +277,22 @@ class PostgresSource:
                 f"WHERE schemaname NOT IN {_SYSTEM}"
             ).fetchall()
         }
+        # A comment on a table has no column name.
+        comments = {
+            (schema, table, column): comment
+            for schema, table, column, comment in conn.execute(
+                "SELECT nspname, relname, attname, comment FROM ("
+                "SELECT n.nspname, c.relname, NULL::text AS attname, "
+                "obj_description(c.oid, 'pg_class') AS comment "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relkind IN ('r', 'p', 'v', 'm') UNION ALL "
+                "SELECT n.nspname, c.relname, a.attname::text, col_description(c.oid, a.attnum) "
+                "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relkind IN ('r', 'p', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped"
+                f") AS d WHERE comment IS NOT NULL AND nspname NOT IN {_SYSTEM}"
+            ).fetchall()
+        }
         tables = []
         for (schema, table), rows in zip(names, counts):
             cols = columns.get((schema, table), [])
@@ -288,6 +304,7 @@ class PostgresSource:
                     )
                 c.null_rate = float(null_frac) if null_frac is not None else None
                 c.samples = [str(v) for v in samples or []]
+                c.comment = comments.get((schema, table, c.name)) or None
             entry = keys.get((schema, table), {"pk": [], "uk": [], "fk": []})
             tables.append(
                 TableInfo(
@@ -298,6 +315,7 @@ class PostgresSource:
                     primary_key=entry["pk"],
                     unique_keys=entry["uk"],
                     foreign_keys=entry["fk"],
+                    comment=comments.get((schema, table, None)) or None,
                 )
             )
         taken_at = conn.execute("SELECT now() AT TIME ZONE 'UTC'").fetchone()[0]

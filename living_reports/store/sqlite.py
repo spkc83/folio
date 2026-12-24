@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS discovery_runs (
   id TEXT PRIMARY KEY, source_id TEXT, started_at TEXT, payload TEXT
 );
 CREATE TABLE IF NOT EXISTS discovery_probes (proposal_id TEXT PRIMARY KEY, run_id TEXT, payload TEXT);
+CREATE TABLE IF NOT EXISTS catalog_memory (source_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proposal_lineage (proposal_id TEXT PRIMARY KEY, proposers TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feedback (
   report_id TEXT, section_id TEXT, user TEXT, signal TEXT, at TEXT,

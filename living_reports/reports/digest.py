@@ -12,7 +12,9 @@ from living_reports.reports.certified import all_certified
 from living_reports.reports.changes import ChangeItem, open_changes
 from living_reports.semantic.model import Metric, SemanticModel
 
-KIND_RANK = {"definition": 0, "question": 1, "new_data": 2, "new_value": 3, "new_column": 4}
+KIND_RANK = {"definition": 0, "question": 1, "new_data": 2, "new_value": 3, "new_column": 4,
+             "removed_table": 1, "removed_column": 1, "renamed_column": 1, "changed_type": 1,
+             "new_table": 4}
 
 
 class SuggestedQuestion(BaseModel):

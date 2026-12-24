@@ -147,3 +147,14 @@ def test_a_change_whose_live_node_has_another_kind_is_dropped(empty_store, draft
     reasons = {d.name: d.reason for d in run.dropped}
     assert reasons["orders_dealer"] == "name collides with Relationship"
     assert empty_store.graph.pending() == []
+
+
+def test_a_ratio_over_another_sources_metric_is_dropped(two_sources, draft):
+    from living_reports.discovery.draft import DraftRatio
+
+    draft.ratios = [DraftRatio(name="loss_per_order", label="Loss per order", format="currency",
+                               numerator="fraud_loss", denominator="order_count")]
+    run = discover("test", context(two_sources), draft=draft)
+    reasons = {d.name: d.reason for d in run.dropped}
+    assert reasons["loss_per_order"] == "its metric order_count was dropped"
+    assert [p.change.id for p in two_sources.graph.pending()] == ["test"]

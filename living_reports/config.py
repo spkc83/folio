@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     # per question in US dollars.
     agent_loop: bool = False
     agent_max_cost: float = 0.02
+    # Tables that one discovery run reads; each table past the limit is listed by name.
+    discovery_max_tables: int = Field(default=100, ge=1)
+    # Check each modeled source for changed tables and columns every this many minutes. 0: off.
+    sync_minutes: int = Field(default=0, ge=0)
     demo_mode: bool = True
     public_url: str = "http://localhost:3100"
     export_template: Path = Path("living_reports/web/dist-export/export.html")

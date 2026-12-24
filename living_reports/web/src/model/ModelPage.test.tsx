@@ -3,8 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, vi } from "vitest";
-import { setCurrentUser, type ProposalView } from "../lib/api";
-import { ModelPage } from "./ModelPage";
+import { setCurrentUser, type ProposalView, type SourceChange } from "../lib/api";
+import { ModelPage, syncMessage } from "./ModelPage";
 
 const view = (id: string, kind: string, nodeId: string, summary: string, probe: ProposalView["probe"] = null): ProposalView => ({
   proposal: { id, status: "pending", proposed_by: "discovery", reason: "discovery:run1", change: { id: nodeId, kind, payload: {} } },
@@ -17,12 +17,18 @@ const VIEWS = [
   view("p2", "Field", "orders.sales_channel", "string, dimension"),
 ];
 
+const RENAME: SourceChange = {
+  proposal_id: "s1", title: "Column renamed? orders: loss_amount → net_loss", detail: "loss_amount is gone.",
+  effects: ["orders.loss_amount reads net_loss in place of loss_amount"], affected_reports: ["r1"],
+};
+let changes: SourceChange[] = [];
 let proposals: ProposalView[] = VIEWS;
 let answer: { status: number; body: unknown } = { status: 200, body: { confirmed: [], failed: [] } };
 const posts: { url: string; body: unknown }[] = [];
 
 beforeEach(() => {
   posts.length = 0;
+  changes = [];
   proposals = VIEWS;
   answer = { status: 200, body: { confirmed: [], failed: [] } };
   setCurrentUser("omar");
@@ -33,6 +39,7 @@ beforeEach(() => {
       return reply(answer.status, answer.body);
     }
     if (url === "/api/model/proposals") return reply(200, proposals);
+    if (url === "/api/model/source-changes") return reply(200, changes);
     if (url === "/api/sources") return reply(200, { sources: [{ id: "test", dialect: "duckdb" }], demo_moment: null });
     return reply(404, {});
   }));
@@ -173,4 +180,52 @@ test("any owner can act on the model, not only omar", async () => {
   await screen.findByText("main.orders, key order_id");
   expect(screen.getByRole("button", { name: "Confirm all" })).toHaveProperty("disabled", false);
   expect(screen.queryByText(/Only an owner can change the model/)).toBeNull();
+});
+
+const RUN = { source_id: "test", baseline: false, found: [], still_open: 0, withdrawn: 0, rejected_before: 0 };
+
+test("a check of the source posts the source and says what it found", async () => {
+  answer = { status: 200, body: { ...RUN, found: [{ kind: "renamed_column", title: "t", detail: "d" }], still_open: 2 } };
+  const user = userEvent.setup();
+  show();
+  await screen.findByText("fraud_loss");
+  await user.click(await screen.findByRole("button", { name: "Check for changes" }));
+  expect(posts[0]).toEqual({ url: "/api/model/sync", body: { source_id: "test" } });
+  expect((await screen.findByRole("status")).textContent).toBe("1 change found. 2 still open.");
+});
+
+test("the first check explains that it saved a baseline", () => {
+  expect(syncMessage({ ...RUN, baseline: true })).toMatch(/saved how this source looks now/);
+  expect(syncMessage(RUN)).toBe("No new changes.");
+});
+
+test("a change in the source shows its effects, and one approval posts once", async () => {
+  changes = [RENAME];
+  const user = userEvent.setup();
+  show();
+  const card = await screen.findByRole("article", { name: RENAME.title });
+  expect(within(card).getByText(RENAME.effects[0])).toBeTruthy();
+  expect(within(card).getByText("1 report uses this.")).toBeTruthy();
+  await user.click(within(card).getByRole("button", { name: "Approve" }));
+  expect(posts).toEqual([{ url: "/api/graph/proposals/s1/confirm", body: {} }]);
+});
+
+test("a rejected change needs a reason", async () => {
+  changes = [RENAME];
+  const user = userEvent.setup();
+  show();
+  const card = await screen.findByRole("article", { name: RENAME.title });
+  await user.click(within(card).getByRole("button", { name: "Reject" }));
+  expect((within(card).getByRole("button", { name: "Send rejection" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.type(within(card).getByLabelText("Reason"), "It is a new measure");
+  await user.click(within(card).getByRole("button", { name: "Send rejection" }));
+  expect(posts[0]).toEqual({ url: "/api/graph/proposals/s1/reject", body: { reason: "It is a new measure" } });
+});
+
+test("a person who is not an owner cannot approve a change in the source", async () => {
+  setCurrentUser("ana");
+  changes = [RENAME];
+  show();
+  const card = await screen.findByRole("article", { name: RENAME.title });
+  expect((within(card).getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
 });

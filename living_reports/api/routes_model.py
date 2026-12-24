@@ -12,6 +12,7 @@ from folio_graph import GraphError, Proposal
 from living_reports.api.auth import role_of
 from living_reports.api.deps import Stores, stores
 from living_reports.api.routes_graph import RejectBody, _pending
+from living_reports.context.sync import SourceChange, SyncRun, source_changes, sync
 from living_reports.discovery.confirm import (
     NO_SUCH,
     NOT_MODEL,
@@ -50,6 +51,10 @@ router = APIRouter(prefix="/api/model")
 class DiscoverBody(BaseModel):
     source_id: str
     include_rejected: bool = False
+
+
+class SyncBody(BaseModel):
+    source_id: str
 
 
 class ConfirmBody(BaseModel):
@@ -96,6 +101,23 @@ def run_discovery(body: DiscoverBody, s: Stores = Depends(stores)) -> DiscoveryR
         raise HTTPException(status_code=503, detail=str(error)) from error
     except (ValueError, GraphError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/sync", response_model=SyncRun)
+def check_source(body: SyncBody, s: Stores = Depends(stores)) -> SyncRun:
+    """Compare a source with the model, and propose the differences. No model call."""
+    owner(s)
+    ctx = context_for(body.source_id, s)
+    try:
+        return sync(body.source_id, ctx)
+    except SourceError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@router.get("/source-changes", response_model=list[SourceChange])
+def list_source_changes(s: Stores = Depends(stores)) -> list[SourceChange]:
+    """The findings that wait for a decision. The graph routes confirm or reject each one."""
+    return source_changes(s.store)
 
 
 @router.get("/proposals", response_model=list[ProposalView])

@@ -4,7 +4,8 @@ import { getJSON, postJSON, type ApiError, type ChangeItem, type Impact } from "
 
 export const KIND_LABEL = {
   new_data: "New data", new_column: "New column", new_value: "New value", definition: "Definition change",
-  question: "Certified question",
+  question: "Certified question", renamed_column: "Renamed column", removed_column: "Removed column",
+  changed_type: "Type change", new_table: "New table", removed_table: "Removed table",
 };
 
 /** One change. A change of meaning needs two clicks, and it shows the effect first. */
