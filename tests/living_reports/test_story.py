@@ -476,3 +476,14 @@ def test_words_that_point_to_a_member_or_a_rank_need_the_model(ctx, fake_llm):
     fake_llm.push(routed(), *[draft(lead, same)] * 3)
     assert "The same is so" not in _said(_first_section(ctx))
     assert fake_llm.checks
+
+
+def test_a_regenerated_code_section_is_no_longer_marked_as_code(ctx, fake_llm):
+    from living_reports.harness.commands import rewrite_section
+    fake_llm.unsupported = {"overtake": "No forecast."}
+    fake_llm.push(routed(), *[draft(WRONG)] * 3)
+    report = ctx.reports.get(answer("Where?", None, ctx).report_id)
+    assert report.spec.sections[0].narration == "code"
+    fake_llm.push({"paragraphs": [[LED, TOTAL]]})
+    new = rewrite_section(report, "s1", "regenerate", ctx).spec.sections[0]
+    assert (new.narration, new.review.wording) == ("model", "model")

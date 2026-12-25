@@ -46,6 +46,7 @@ from living_reports.spec.models import (
     DeltaBars,
     Line,
     Prose,
+    Review,
     Section,
     Segmented,
     Series,
@@ -308,10 +309,10 @@ def _with_prose(section: Section, command: Rewrite, paragraphs: list[str]) -> Se
     spots = [i for i, b in enumerate(blocks) if isinstance(b, Prose)]
     if command == "expand":
         at = spots[-1] + 1 if spots else 0
-        return section.model_copy(update={"blocks": [*blocks[:at], *new, *blocks[at:]]})
+        return section.model_copy(update={"blocks": [*blocks[:at], *new, *blocks[at:]], "narration": "model"})
     at = spots[0] if spots else 0
     kept = [b for b in blocks if not isinstance(b, Prose)]
-    return section.model_copy(update={"blocks": [*kept[:at], *new, *kept[at:]]})
+    return section.model_copy(update={"blocks": [*kept[:at], *new, *kept[at:]], "narration": "model"})
 
 
 def rewrite_section(
@@ -468,7 +469,8 @@ def edit_prose(
 ) -> StoredReport:
     """Replace the section's paragraphs with a person's words. Tokens stay tokens.
 
-    The text check runs on save. The full checker runs on the next edition.
+    The text check runs on save. The full checker runs on the next edition. No model reads the
+    new words and code did not write them, so the section loses its review and its code note.
     """
     index = section_index(report, section_id)
     section = report.spec.sections[index]
@@ -487,9 +489,11 @@ def edit_prose(
     spots = [i for i, b in enumerate(blocks) if isinstance(b, Prose)]
     at = spots[0] if spots else 0
     kept = [b for b in blocks if not isinstance(b, Prose)]
-    new = [*kept[:at], *(Prose(text=t) for t in texts), *kept[at:]]
+    update: dict = {"blocks": [*kept[:at], *(Prose(text=t) for t in texts), *kept[at:]]}
+    if texts != [blocks[i].text for i in spots]:
+        update |= {"narration": "model", "review": Review(wording="none", omissions="none")}
     changed = _with_section(
-        report, index, _with_series(section.model_copy(update={"blocks": new}), report, report.spec.claims),
+        report, index, _with_series(section.model_copy(update=update), report, report.spec.claims),
         contributors=_joined(report, user),
     )
     return save_report(changed, ctx)

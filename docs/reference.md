@@ -44,7 +44,7 @@ Each section has a menu with these commands:
 
 - **Shorter**, **Expand**, and **Regenerate wording**: one model call for each draft, with at most `LR_NARRATE_ATTEMPTS` drafts. The words pass the same checks as a new narrative (see "Claims and evidence"), and sentences that still fail after the last draft are removed. If each draft fails, the section does not change.
 - **Swap chart**: shows the forms that fit the query. No model call.
-- **Edit wording**: opens the words in place. Values stay `{fact:id}` tokens. The server checks the text when you save.
+- **Edit wording**: opens the words in place. Values stay `{fact:id}` tokens. The server checks the text when you save. No model reads your words, so the Evidence view then shows "Not reviewed." for the section.
 - **Remove section**: asks you to confirm. The ids of the other sections do not change. Folio closes the threads on the removed section.
 
 Under each chart, Move up, Move down, and Remove block change the order of the blocks. Remove block also asks you to confirm. Helpful and Not helpful record your feedback on a section. The feedback does not change the report.

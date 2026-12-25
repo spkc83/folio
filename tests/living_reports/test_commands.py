@@ -373,3 +373,19 @@ def test_a_chip_rerun_keeps_the_chart_of_a_cited_change(ctx, report):
     assert dropped is False
     assert [b.claims[0] for b in lines(saved)] == [change.id]
     assert valid(saved) == []
+
+
+@pytest.mark.parametrize("wording", ["model", "code", "connectors"])
+def test_a_person_s_words_are_not_marked_as_checked(ctx, report, wording):
+    """No model read the new words, and code did not write them."""
+    from living_reports.spec.models import Review
+    section = report.spec.sections[0].model_copy(update={
+        "narration": "code" if wording == "code" else "model",
+        "review": Review(wording=wording, omissions="model", model="m")})
+    marked = report.model_copy(update={"spec": report.spec.model_copy(
+        update={"sections": [section, *report.spec.sections[1:]]})})
+    same = edit_prose(marked, "s1", prose_of(marked), ctx, "ana")
+    assert same.spec.sections[0].review == section.review  # nothing changed: the check still holds
+    new = edit_prose(same, "s1", ["Total {fact:q1_total.fraud_loss}."], ctx, "ana").spec.sections[0]
+    assert new.review == Review(wording="none", omissions="none")
+    assert new.narration == "model"
