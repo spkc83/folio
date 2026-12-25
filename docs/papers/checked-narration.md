@@ -160,14 +160,14 @@ Read the diagram from top to bottom. A question passes through four stages: unde
  |  query ids from the vocabulary   |  SQL, join paths, parameters  |
  |  assumptions (text, checked)     |  every value (facts)          |
  |  title, heading (no tokens)      |  every derived value          |
- |  sentences with value, word,     |  every claim and its receipt  |
- |    and claim tokens (guarded)    |  the word list                |
+ |  sentences with value tokens     |  every claim and its receipt  |
+ |    and claim ids (checked)       |  the sentence rules           |
  |  action text + basis claim ids   |  the loop bound, the fallback |
  |  TypeScript in code mode         |  the sandbox, the tools       |
  +------------------------------------------------------------------+
 ```
 
-The design keeps one invariant. *No number and no listed kind of statement about numbers reaches the page except through a token that code rendered from values that code computed.* The invariant says nothing about whether the values answer the reader's question, whether the chosen claims are the fair ones, or whether an opinion in the connecting text is sound. Section 6 covers these limits.
+The design keeps one invariant. *No number reaches the page except through a token that code rendered from values that code computed.* The words of a sentence have a weaker guarantee: code and a model check each sentence against the claims (P7). The invariant says nothing about whether the values answer the reader's question, whether the chosen claims are the fair ones, or whether an opinion in the text is sound. Section 6 covers these limits.
 
 ### 4.3 Facts
 
@@ -254,7 +254,7 @@ In every other case the router answers, and the same answers act as a second rea
 
 ### P6. Code-generated claims
 
-**Intent.** Put every statement about numbers, not only the numbers, behind a token that code renders from values it computed.
+**Intent.** Give the model, and the check of its sentences, a list of true statements that code computed from the values.
 
 **Forces.** Trend, rank, comparison, share, extreme, change, target, and peak are the sentences a business reader wants, and they are the sentences a model gets wrong. Code can fully check a closed set of claim kinds but not an open set. The model is good at choosing what matters and poor at arithmetic.
 
@@ -282,7 +282,7 @@ The model can propose claims, but it never writes one. Once for each section, a 
 
 The words "a change for the better" and "below the target" come from the metric's business fields (P15). Without them, a change carries no judgment and no target claim exists. A rank or an extreme states only its place ("the highest gross margin"). A reader who knows the metric knows whether high is good, and the target claim already states the judgment where the business defined one.
 
-**Consequences.** A claim on the page is true of its facts, because code computed it from them. The claim language is closed: the reader does not see "grew steadily" unless a claim of that kind exists. New kinds are added in code, each with a template, a check, an evidence shape, and tests (section 8.3). The receipt is explicit: `facts` lists the values the sentence depends on, which is what the citation rings in the section's charts.
+**Consequences.** A claim is true of its facts, because code computed it from them. The claim language is closed, but the sentences of the model are not: the check in P7 compares "grew steadily" with the claims and rejects it if no claim supports it. New kinds are added in code, each with a template, a check, an evidence shape, and tests (section 8.3). The receipt is explicit: `facts` lists the values the sentence depends on, which is what the citation rings in the section's charts.
 
 ### P7. The sentence check
 
@@ -392,7 +392,7 @@ The judge's pass is a probability, and a reader must not take it for the proof t
 
 Up to three findings enter the loop as steps that already ran, each with a plain note. Two routing rules let a cause question reach the loop. If the question names a metric and the decision model doubts that the metrics can answer it, the router's query still runs, because the loop searches the data. If the router offers two measures, the first one runs and the page names it as an assumption. The model then takes at most six steps, and a turn has at most eight queries. The queries of the scan have their own limit of 48. Each step is one structured call that chooses one action: run one governed query, find dimension values, run a sandboxed program (P11), or finish with the steps to keep and the lead step. If the model keeps no finding of the scan, code keeps the first one. Each kept query becomes a section with its own claims and checks. Only the lead section has a writer and a judge. Code writes the supporting sections from their top claims, and the writer of the lead section can cite the claims of the other sections. A cost cap and the step limits end the loop. If the loop fails, the routed query answers as before.
 
-**Consequences.** Every value in a "why" answer is still a token on a governed query, and the model still writes no SQL. The sentence that links two sections ("the margin fell in the quarter that the discount rate rose") is text between tokens. Only the judge reads it, so the Evidence view marks the wording as probable, not proven. The scan finds concentration and co-movement, not cause, and it cannot find a cause that the semantic model does not hold. For a rate, a member's part of the change joins two effects: its own rate moved, or its share of the base moved. On the retail data through December 2025, the gross margin of Home went from 36.93% to 36.85% after July 2025, but its part of the change is +0.52 points, because Home became a larger share of revenue. The parts add up, but one part alone does not say which effect made it. A question about the future does not enter the loop, because the data holds only the past. The scan adds queries but few model calls, so a question cost less with the scan than with a loop that searched alone (section 9.4).
+**Consequences.** Every value in a "why" answer is still a token on a governed query, and the model still writes no SQL. The sentence that links two sections ("the margin fell in the quarter that the discount rate rose") is the model's own text. Only a model checks it (P7), so the Evidence view marks the sentences as probable, not proven. The scan finds concentration and co-movement, not cause, and it cannot find a cause that the semantic model does not hold. For a rate, a member's part of the change joins two effects: its own rate moved, or its share of the base moved. On the retail data through December 2025, the gross margin of Home went from 36.93% to 36.85% after July 2025, but its part of the change is +0.52 points, because Home became a larger share of revenue. The parts add up, but one part alone does not say which effect made it. A question about the future does not enter the loop, because the data holds only the past. The scan adds queries but few model calls, so a question cost less with the scan than with a loop that searched alone (section 9.4).
 
 **Example.** "Why did Electronics gross margin fall in 2025?" The routed query gives gross margin for Electronics by quarter: 28.2% in Q1 and Q2, and 19.2% in Q3 and Q4. The model runs the discount rate with the same filter and grain: 10.8% in Q1 and 20.7% in Q3. It finishes with the margin as the lead section and the discount rate as a supporting section. On the HR data, the scan gives the note "Job level = Junior gives 100% of the change of Attrition rate with 33% of the base: 1.03% before 2025-04-01, 3.13% from 2025-04-01."
 
@@ -480,12 +480,12 @@ The rows below are hypotheses. Only the first has some support (section 9.2).
 | | Small model (1.5B to 8B) | Frontier model |
 |---|---|---|
 | Query choice | often misses a filter, bound, or limit; code fills them | expected: usually complete; code still fills and shows assumptions |
-| Claim selection | expected: may pick a less salient claim; the coverage rule adds the top two | expected: picks and orders the salient claims |
-| Connecting words | frequent guard hits; fallback common | expected: one attempt; rare fallback; more fluent unlisted assertions |
+| Claim selection | expected: may pick a less salient claim; the coverage rule adds the most salient claim | expected: picks and orders the salient claims |
+| Sentences | expected: more rejected sentences; more fallback | expected: one attempt; rare fallback; more fluent overstatements |
 | Recommendations | expected: few, with a weak basis | expected: a sound basis more often |
 | What code checks | the same | the same |
 
-A larger model is expected to make fewer errors, and its remaining errors are expected to be harder to see. The receipts, the guard, and the fallback cost the same at every size, and they are the only parts whose behavior does not depend on the model.
+A larger model is expected to make fewer errors, and its remaining errors are expected to be harder to see. The receipts, the code rules, and the fallback cost the same at every size, and they are the only parts whose behavior does not depend on the model.
 
 ### 8.2 Query complexity
 

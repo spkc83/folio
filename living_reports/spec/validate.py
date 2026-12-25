@@ -3,10 +3,10 @@
 A number in text must be a ``{fact:<id>}`` token. This keeps every value traceable, because
 the model cannot write a value of its own. The system writes ``kicker``, so dates can stay there.
 
-A finding must come from a claim: a ``{claim:<id>}`` token (code writes the claim's whole
-sentence) or a ``{word:<id>}`` token (code writes the claim's finding word, such as "highest",
-inside the writer's own sentence). The word guard rejects trend, rank, comparison, and cause
-words that the model writes outside tokens.
+A sentence names the claims that support it with ``{cite:<id>}`` tokens, and
+``harness/story.py`` checks its words. A ``{claim:<id>}`` token is the claim's whole sentence,
+written by code. A ``{word:<id>}`` token (the claim's finding word) is only in older reports.
+The word check rejects a word of cause in all text, and a finding word in a title or a heading.
 """
 import re
 from collections.abc import Collection
@@ -184,19 +184,20 @@ def check_text(
 
 
 def check_words(text: str, path: str, action: bool = False) -> list[SpecIssue]:
-    """The word guard: a trend, rank, comparison, or cause word outside the tokens.
+    """The listed words that ``text`` must not have outside its tokens.
 
-    A recommendation (``action``) needs verbs such as "increase" or "raise", so it is checked
-    for cause words only."""
+    A title or a heading is a plain label: no finding word and no word of cause. Sentences and
+    recommendations (``action``) are checked for words of cause only."""
     words_re = _CAUSE if action else CLAIM_WORDS
     found = sorted({m.group(0).lower() for m in words_re.finditer(_outside(text))})
     if not found:
         return []
     words = ", ".join(f'"{w}"' for w in found)
-    return [SpecIssue(code="claim_word", path=path,
-                      message=f"{words} states a finding. Remove it from your words. Write the claim's "
-                              "word token {word:id}, or cite the whole claim as {claim:id} when "
-                              "the claim has no word token.")]
+    if action:
+        message = f"{words} states a cause, and no finding shows a cause. Say what happened, not why."
+    else:
+        message = f"{words} states a finding. A title or a heading is a plain label: name what is shown."
+    return [SpecIssue(code="claim_word", path=path, message=message)]
 
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")

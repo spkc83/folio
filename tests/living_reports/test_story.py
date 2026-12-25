@@ -96,6 +96,13 @@ def test_code_rejects_what_it_can_prove(text, code):
     assert any(p.startswith(code) for p in code_problems(Sentence(text=text), FACTS, CLAIMS, {}))
 
 
+def test_the_note_on_a_cause_word_asks_for_nothing_that_another_check_rejects():
+    # The note once asked for a {word:id} token, and the next draft failed because it had one.
+    note = " ".join(code_problems(Sentence(text="Beauty led because of new stock.", claims=["q1.a"]), FACTS, CLAIMS, {}))
+    assert '"because"' in note and "cause" in note
+    assert "{word:" not in note and "{claim:" not in note
+
+
 @pytest.mark.parametrize("text", [
     "It rose through Q2 and Q3 2025.", "It rose from 2024 H1 to 2025 H1.", "It was flat in 2024 H2.",
     "Two of the five categories missed.", "The 2025 rate ended above its late-2024 low."])

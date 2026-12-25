@@ -349,6 +349,8 @@ def test_a_rewrite_counts_the_filter_in_the_heading(ctx, fake_llm):
     assert saved is not None and any("showed" in getattr(b, "text", "") for b in saved.spec.sections[0].blocks)
 
 
-def test_the_note_on_a_typed_word_names_both_tokens():
+def test_the_note_on_a_finding_word_in_a_heading_asks_for_no_token():
+    # A title or a heading cannot hold a token, so the note must not ask for one.
     (issue,) = check_words("Gross margin fell.", "p")
-    assert "{word:id}" in issue.message and "{claim:id}" in issue.message
+    assert '"fell"' in issue.message and "plain label" in issue.message
+    assert "{word:" not in issue.message and "{claim:" not in issue.message
