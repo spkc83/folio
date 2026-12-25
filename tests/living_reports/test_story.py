@@ -445,6 +445,20 @@ def test_answers_with_wrong_numbers_are_no_check(store, monkeypatch, numbers):
     assert None not in out
 
 
+@pytest.mark.parametrize("numbers, used", [
+    ([2, 3], True), ([1, 2, 3], True),  # the new sentences, or each sentence of the list
+    ([1, 2], False), ([1], False), ([1, 3], False),  # a new count of only the new sentences
+])
+def test_a_second_check_that_counts_its_own_answers_is_no_check(store, monkeypatch, numbers, used):
+    """Sentence 1 has a verdict. A model that calls sentences 2 and 3 "1" and "2" gives 2 the verdict of 3."""
+    from living_reports.harness import story
+    monkeypatch.setattr(story, "call_json", lambda prompt, schema, *a, **k: schema.model_validate(
+        {"checks": [{"n": n, "supported": True} for n in numbers]}))
+    out = verify([Sentence(text=t) for t in ("Grocery was highest.", "Beauty led.", "Apparel fell.")],
+                 "b", "h", FACTS, "t", skip={0})
+    assert (out[1:] == [None, None]) if used else (None not in out[1:])
+
+
 @pytest.mark.parametrize("text, wrong", [
     ("Margin was {fact:change} lower than before.", True), ("Margin was down {fact:change}.", True),
     ("Margin dropped {fact:change}.", True), ("Margin shrank by {fact:change}.", True),

@@ -257,7 +257,7 @@ def verify(sentences: list[Sentence], brief: str, heading: str, facts: dict[str,
     ``skip`` holds the positions that have a verdict: the model reads them as context and writes
     nothing about them, and their result here is ``None``.
     A sentence that the model gives no answer for is not supported: silence is not a check.
-    Two answers for one number, or a number that is not in the list, make all the answers
+    Two answers for one number, or a number that was not asked for, make all the answers
     unsafe: a model that counts from 0 gives each sentence the verdict of the next one."""
     if not sentences:
         return []
@@ -270,7 +270,10 @@ def verify(sentences: list[Sentence], brief: str, heading: str, facts: dict[str,
     except InvalidModelOutput:
         answers = []
     checks = {c.n: c for c in answers}
-    if len(checks) < len(answers) or not checks.keys() <= set(range(1, len(sentences) + 1)):
+    listed_numbers = set(range(1, len(sentences) + 1))
+    asked = {n for n in listed_numbers if n - 1 not in skip}
+    # An answer for a skipped sentence can be a new count of the asked ones, unless all have an answer.
+    if len(checks) < len(answers) or not (checks.keys() <= asked or checks.keys() == listed_numbers):
         checks = {}
     out: list[str | None] = []
     for n in range(1, len(sentences) + 1):
