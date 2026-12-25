@@ -11,11 +11,11 @@ const section = (over: Partial<Section>): Section =>
   ({ id: "s1", heading: "h", intent: "q", blocks: [], decisions: [], narration: "model", ...over });
 
 test.each([
-  [{ wording: "model", omissions: "model" }, "Reviewed by a second model. Probable, not proven."],
+  [{ wording: "model", omissions: "model" }, "Checked by a model against the findings, in a call of its own. Probable, not proven."],
   [{ wording: "connectors", omissions: "none" }, "Only connecting words, such as “also”. Checked by code."],
   [{ wording: "code", omissions: "none" }, "Fixed sentences that code wrote."],
   [{ wording: "none", omissions: "none" }, "Not reviewed."],
-  [{ wording: "model", omissions: "model", outdated: true }, "Reviewed by a second model before the data changed. Not reviewed since."],
+  [{ wording: "model", omissions: "model", outdated: true }, "Checked by a model before the data changed. Not checked since."],
 ] as const)("the words between the claims: %o", (review, text) => {
   expect(wordingText(section({ review }))).toBe(text);
 });
@@ -27,7 +27,7 @@ test("an old section with no record is not reviewed, unless code wrote it", () =
 
 test("what the text leaves out is never more than probable", () => {
   expect(omissionText(section({ review: { wording: "connectors", omissions: "model" } }))).toBe(
-    "Reviewed by a second model. Probable, not proven.");
+    "Checked by a model against the findings, in a call of its own. Probable, not proven.");
   expect(omissionText(section({ review: { wording: "code", omissions: "none" } }))).toBe("Not reviewed.");
   expect(omissionText(section({}))).toBe("Not reviewed.");
 });
@@ -41,8 +41,8 @@ test("Claims and proof shows the three levels of each section apart", () => {
   const rows = within(first).getAllByRole("listitem").map((r) => r.textContent);
   expect(rows).toEqual([
     "The numbers: Checked against the data (2 of 2 claims).",
-    "The words between them: Reviewed by a second model. Probable, not proven.",
-    "What the text leaves out: Reviewed by a second model. Probable, not proven.",
+    "The words between them: Checked by a model against the findings, in a call of its own. Probable, not proven.",
+    "What the text leaves out: Checked by a model against the findings, in a call of its own. Probable, not proven.",
   ]);
   const second = within(checks).getByRole("group", { name: "West over time" });
   expect(second.textContent).toContain("The words between them: Fixed sentences that code wrote.");
@@ -81,5 +81,5 @@ test("the legend says which words a second model read, without a warning", () =>
   data.spec.sections[0].review = { wording: "model", omissions: "model" };
   const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
   expect(container.querySelector(".legend-line")!.textContent).toBe(
-    "Underlined numbers and marked findings are checked against the data. A second model reviewed the other words: probable, not proven.");
+    "Underlined numbers are checked against the data. A model checked each sentence against its numbered findings: probable, not proven.");
 });

@@ -34,9 +34,7 @@ _OP = {"eq": "is", "in": "is", "ne": "is not", "not_in": "is not", "gt": "is abo
 
 class ClaimOption(BaseModel):
     id: str
-    kind: str = ""
     text: str  # the claim with its values written out
-    word: str | None = None  # the claim's finding word, for a {word:id} token
     values: list[str] = []  # "{fact:id} (6.08%)": the value tokens a sentence can use
 
 
@@ -244,43 +242,29 @@ def build_brief(
     )
 
 
-_VALUE_KEYS = ("fact", "first", "last", "pct", "target")
-
-
 def _option(claim, known: dict[str, Fact]) -> ClaimOption:
-    ids = [claim.params[k] for k in _VALUE_KEYS if isinstance(claim.params.get(k), str)]
-    points = claim.params.get("points") or []
-    ids += [points[0], points[-1]] if claim.word and points else []  # a trend: its ends
-    values = [f"{{fact:{i}}} ({known[i].formatted})" for i in ids if i in known]
-    return ClaimOption(id=claim.id, kind=claim.kind, text=readable(claim.text, known), word=claim.word, values=values)
+    values = [f"{{fact:{i}}} ({known[i].formatted})" for i in claim.facts if i in known]
+    return ClaimOption(id=claim.id, text=readable(claim.text, known), values=values)
 
 
 def _claim_line(c: ClaimOption) -> str:
-    line = f"- {c.id}: {c.text}"
-    if c.word:
-        line += f'\n  word: {{word:{c.id}}} gives "{c.word}"'
-    elif c.kind == "change":
-        # A writer that restates a change types "fell", and the word guard rejects it.
-        line += f"\n  no word token: cite it whole as {{claim:{c.id}}}, and do not restate it"
-    if c.values:
-        line += f"\n  values: {', '.join(c.values)}"
-    return line
+    return f"- {c.id}: {c.text}" + (f"\n  values: {', '.join(c.values)}" if c.values else "")
 
 
 def prompt_text(brief: DataBrief) -> str:
     lines = [
         f"The question: {brief.question}",
         f"What was counted: {brief.counted}",
-        *([f"This section covers only: {'; '.join(brief.fixed)}"] if brief.fixed else []),
+        *([f"This section covers only: {' and '.join(brief.fixed)}"] if brief.fixed else []),
         "",
         brief.table,
         "",
-        "Claims (each one is checked against the data):",
+        "Findings (each one is checked against the data), most important first:",
         *(_claim_line(c) for c in brief.claims),
     ]
     if brief.context:
         # The agent loop's lead section names the other sections' claim tokens: it may cite them.
         cite = any("{claim:" in line for line in brief.context)
-        head = "Other sections (you may cite their claims by token):" if cite else "Earlier sections:"
+        head = "Findings of the other sections (you may use them and list their ids):" if cite else "Earlier sections:"
         lines += ["", head, *(f"- {line}" for line in brief.context)]
     return "\n".join(lines)

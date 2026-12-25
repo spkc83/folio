@@ -27,7 +27,7 @@ export const CODE_NOTE = "Written by code: the model's draft did not pass the ch
 const CODE_REASON = {
   claims: "Written by code: the model's draft stated a value or a finding that the checks could not prove.",
   style: "Written by code: the model's draft broke a writing rule, for example a sentence that was too long.",
-  judge: "Written by code: a second model found that the draft added a finding or did not answer the question.",
+  judge: "Written by code: a check by a model found that the data did not support the draft, or that it did not answer the question.",
   format: "Written by code: the model's answer was not in the required form.",
 } as const;
 

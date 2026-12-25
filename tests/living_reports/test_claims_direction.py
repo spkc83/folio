@@ -91,7 +91,7 @@ def test_a_plural_metric_label_takes_were():
 def test_a_singular_metric_label_takes_was():
     query, results, facts = channel_case()
     out = claims_for(query, "q1", results, facts)
-    assert "Total fraud rate across all sales channels was 2.61%" in _texts(out, facts, "value")
+    assert "Overall fraud rate across all sales channels was 2.61%" in _texts(out, facts, "value")
 
 
 def test_a_direction_claim_fails_its_check_when_the_direction_changes():
@@ -119,10 +119,10 @@ def test_a_member_that_misses_the_target_gets_a_target_claim():
 
 
 def test_the_section_total_names_the_whole_breakdown_and_the_target():
-    """"Total fraud rate across all sales channels was 2.61%, below the target of 3.00%"."""
+    """"Overall fraud rate across all sales channels was 2.61%, below the target of 3.00%"."""
     query, results, facts = channel_case()
     out = claims_for(query, "q1", results, facts)
-    assert ("Total fraud rate across all sales channels was 2.61%, below the target of 3.00%"
+    assert ("Overall fraud rate across all sales channels was 2.61%, below the target of 3.00%"
             in _texts(out, facts, "target"))
 
 
@@ -223,9 +223,9 @@ def test_ossie_round_trip_keeps_better_and_target(fg):
     "Telesales missed the target.", "The West is worse.", "Loss worsened.",
     "Fraud improved in the South.", "Retail is on target.",
 ])
-def test_the_word_guard_rejects_direction_and_target_words(text):
+def test_the_word_guard_keeps_findings_out_of_a_heading(text):
     spec = ReportSpec(title="Fraud", objective="status",
-                      sections=[Section(id="s1", heading="Fraud", intent="q", blocks=[Prose(text=text)])])
+                      sections=[Section(id="s1", heading=text.rstrip("."), intent="q", blocks=[Prose(text="Loss.")])])
     assert {i.code for i in validate_spec(spec, {}, {}, {"s1"})} == {"claim_word"}
 
 

@@ -282,7 +282,7 @@ def test_refresh_keeps_a_value_claim_true_when_only_the_value_moved(client, fake
 
 def test_refresh_marks_a_rank_stale_when_a_new_member_arrives(client, fake_llm):
     """The new data adds the Marketplace channel: "of the 3 sales channels" is no longer true."""
-    fake_llm.push(ROUTED, {**WORDS, "paragraphs": ["x"]})
+    fake_llm.push(ROUTED, WORDS)
     rid = client.post("/api/ask", json={"question": "Where?"}, headers={"X-LR-User": "ana"}).json()["report_id"]
     claims = client.get(f"/api/reports/{rid}").json()["spec"]["claims"]
     rank = next(k for k, c in claims.items() if c["kind"] == "rank")

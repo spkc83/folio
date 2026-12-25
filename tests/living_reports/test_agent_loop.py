@@ -94,7 +94,7 @@ def test_the_loop_keeps_two_queries_and_puts_the_lead_first(ctx, fake_llm):
     assert len(fake_llm.prompts) == 4  # route, two steps, the lead writer
     # The first step saw the routed query's rows; the lead writer saw the other section's tokens.
     assert "Step a0: query" in fake_llm.prompts[1] and "East" in fake_llm.prompts[1]
-    assert "Other sections (you may cite their claims by token):" in fake_llm.prompts[3]
+    assert "Findings of the other sections (you may use them and list their ids):" in fake_llm.prompts[3]
     assert "{claim:q1." in fake_llm.prompts[3]
 
 

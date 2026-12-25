@@ -73,16 +73,32 @@ def _real_dir(factory):
 
 
 class FakeLLM:
-    """Replays queued outputs in place of the provider call."""
+    """Replays queued outputs in place of the provider call.
+
+    The model check of a narrative's sentences answers on its own, so that a test queues only
+    what the writer says. ``unsupported`` maps a part of a sentence to the problem to report."""
 
     def __init__(self):
         self.outputs, self.prompts, self.schemas = [], [], []
+        self.checks, self.unsupported = [], {}
+
+    def _check(self, prompt):
+        self.checks.append(prompt)
+        listed = prompt.rsplit("Sentences to check:\n", 1)[1].split("\n</data>")[0].splitlines()
+        checks = []
+        for line in listed:
+            n, text = line.split(". ", 1)
+            problem = next((p for part, p in self.unsupported.items() if part in text), "")
+            checks.append({"n": int(n), "says": "", "supported": not problem, "problem": problem})
+        return {"checks": checks}
 
     def push(self, *outputs):
         self.outputs.extend(outputs)
 
     def __call__(self, prompt, **kwargs):
         from living_reports.harness.providers import LLMResponse
+        if prompt.startswith("You check the sentences"):
+            return LLMResponse(json.dumps(self._check(prompt)), kwargs.get("model") or "fake-small", "openai", 100, 20)
         self.prompts.append(prompt)
         self.schemas.append(kwargs.get("json_schema"))
         assert self.outputs, "the fake model has no output left"

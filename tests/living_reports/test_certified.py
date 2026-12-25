@@ -122,7 +122,7 @@ def test_certified_after_a_definition_change_is_reanswered_and_not_verified(clie
     assert cq.current is False
     fake_llm.push(WORDS)
     r = client.post("/api/ask", json={"certified_id": cq.id}).json()
-    assert r["kind"] == "report" and r["report_id"] != rid and r["cost"]["calls"] == 1
+    assert r["kind"] == "report" and r["report_id"] != rid and r["cost"]["calls"] == 2
     assert client.get(f"/api/reports/{r['report_id']}").json()["verified"] is None
     # The live report was refreshed, so it no longer shows what was certified.
     assert client.get(f"/api/reports/{rid}").json()["verified"] is None
@@ -217,7 +217,7 @@ def test_a_missing_certified_edition_is_answered_again(client, fake_llm):
     get_store().execute("UPDATE certified_questions SET content_hash = 'other'")
     fake_llm.push(WORDS)
     r = client.post("/api/ask", json={"certified_id": cq.id}).json()
-    assert r["kind"] == "report" and r["report_id"] != rid and r["cost"]["calls"] == 1
+    assert r["kind"] == "report" and r["report_id"] != rid and r["cost"]["calls"] == 2
     assert client.get(f"/api/reports/{rid}/editions/1").json()["verified"] is None
 
 

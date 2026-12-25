@@ -14,6 +14,12 @@
 .cite:hover { border-color: var(--proof-soft); }
 .cite[aria-pressed="true"] { background: var(--proof); color: var(--paper); border-color: var(--proof); }
 .cite[aria-pressed="true"]::before, .cite[aria-pressed="true"]::after, .cite[aria-pressed="true"] .cite-mark { color: inherit; }
+/* The sentence is the writer's own, so its citations stay quiet: small numbers after it. */
+.marks { margin-left: 2px; vertical-align: super; line-height: 0; }
+.marks .cite { margin: 0 1px; padding: 0 2px; border-color: transparent; background: none; font-size: 10px; }
+.marks .cite::before, .marks .cite::after { content: none; }
+.marks .cite[data-verdict="checked"] .cite-mark { display: none; }
+.marks .cite[aria-pressed="true"] { background: var(--proof); }
 .cite:focus-visible { outline: 2px solid var(--proof); outline-offset: 2px; }
 .claim[data-stale] { text-decoration: underline dotted var(--fail); text-underline-offset: 3px; }
 .stale-note { margin-left: 4px; font-size: 12px; color: var(--fail); text-decoration: none; display: inline-block; }

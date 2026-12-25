@@ -32,7 +32,7 @@ from living_reports.spec.models import (
     Section,
     SeriesPoint,
 )
-from living_reports.spec.validate import ANY_CLAIM
+from living_reports.spec.validate import ANY_CLAIM, CITE
 from living_reports.spec.validate import CLAIM as CLAIM_TOKEN
 from living_reports.spec.validate import TOKEN as FACT_TOKEN
 from living_reports.spec.validate import WORD as WORD_TOKEN
@@ -139,7 +139,8 @@ def mid_sentence(before: str) -> bool:
 
 def render_claims(text: str, claims: dict[str, Claim]) -> str:
     """Text with each claim token written as the claim's text (which keeps its fact tokens),
-    and each word token as the claim's word."""
+    and each word token as the claim's word. A citation mark has no words."""
+    text = CITE.sub("", text)
     text = WORD_TOKEN.sub(
         lambda m: claims[m.group(1)].word or m.group(0) if m.group(1) in claims else m.group(0), text)
 
@@ -463,9 +464,29 @@ def word_of(kind: str, p: dict, facts: dict[str, Fact]) -> str | None:
     return None
 
 
+def _targets(p: dict, facts: dict[str, Fact]) -> str | None:
+    """All members against one target: "2 of the 5 categories missed the gross margin target of
+    35.00%: Grocery (19.72%) and Electronics (26.22%)". ``None`` for a value that is missing."""
+    if not _ok(facts, p["target"], *p["population"]) or p.get("better") not in ("higher", "lower"):
+        return None
+    t, n = facts[p["target"]].value, len(p["population"])
+    missed = [(facts[i].value, label, i) for i, label in zip(p["population"], p["labels"])
+              if (facts[i].value < t if p["better"] == "higher" else facts[i].value > t)]
+    of = f"the {p['metric']} target of {_t(p['target'])}{p['where']}"
+    if not missed:
+        return f"All {n} {p['nouns']} met {of}"
+    missed.sort(reverse=p["better"] == "lower")  # the furthest from the target first
+    named = [f"{label} ({_t(i)})" for _, label, i in missed[:TOP]]
+    if len(missed) > TOP:
+        named.append(f"{len(missed) - TOP} more")
+    listed = " and ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
+    return f"{'All' if len(missed) == n else f'{len(missed)} of the'} {n} {p['nouns']} missed {of}: {listed}"
+
+
 _DERIVE: dict[str, Callable[[dict, dict[str, Fact]], str | None]] = {
     "value": _value, "share": _share, "rank": _rank, "extreme": _extreme,
     "compare": _compare, "change": _change, "trend": _trend, "target": _target, "peak": _peak,
+    "targets": _targets,
 }
 
 
@@ -1020,13 +1041,26 @@ def _population_claims(s: _Section, metric: str, members: list[Member], by: str,
             _add(s, score, "rank", f"{s.ref}.rank.{metric}.{_slug(m.label)}", params,
                  _evidence(s, metric, by, _neighbors(members, {m.fact})), seg | m.keys, s.out.period)
     if (target := _target_fact(s, metric)) is not None:
+        missed = 0
+        if n <= MAX_POPULATION:
+            p = {"population": population, "labels": [m.label for m in members], "target": target,
+                 "better": s.main.metric_meta[metric]["better"], "nouns": nouns, "metric": metric_l,
+                 "where": where}
+            ps = [_target_params(s, metric, "", m.fact, target) for m in members]
+            missed = sum(misses_target(x, s.facts) for x in ps if _ok(s.facts, x["fact"], target))
+            # Two or more misses are one finding, not one sentence each: it leads (92).
+            _add(s, 92 if missed > 1 else 48, "targets", f"{s.ref}.targets.{metric}", p,
+                 _evidence(s, metric, by, [*_neighbors(members, {m.fact for m, x in zip(members, ps)
+                                                                 if misses_target(x, s.facts)}),
+                                           EvidenceRow(label="Target", fact=target)]), seg, s.out.period)
         for m in members:
             p = _target_params(s, metric, f"{label}{_where(seg | m.keys)}", m.fact, target)
             if not derive("target", p, s.facts):
                 continue
             if m not in named and not misses_target(p, s.facts):
                 continue  # a member that meets the target is news only when the question names it
-            score = 1070 if m in named else 90  # a miss leads, above the breakdown leader (85)
+            # A miss leads, above the breakdown's leader (85), unless the group finding holds it.
+            score = 1070 if m in named else 44 if missed > 1 else 90
             _add(s, score, "target", f"{s.ref}.target.{metric}.{_slug(m.label)}", p,
                  _evidence(s, metric, by, [*_neighbors(members, {m.fact}),
                                            EvidenceRow(label="Target", fact=target)]),
@@ -1237,7 +1271,9 @@ def _total_subject(query: Query, main: Result, meta: dict, where: str) -> str | 
     by = " and ".join(main.labels.get(d, d) for d in query.dimensions)
     whole = _groups(by)[1] if len(query.dimensions) > 1 else _plural(by[:1].lower() + by[1:])
     label = meta["label"]
-    return f"Total {label[:1].lower() + label[1:]}{where} across all {whole}"
+    # A rate has no total: "Overall gross margin across all categories".
+    first = "Total" if meta.get("agg") in SIZED else "Overall"
+    return f"{first} {label[:1].lower() + label[1:]}{where} across all {whole}"
 
 
 def claims_for(
@@ -1366,7 +1402,8 @@ _ABOUT = ("subject", "member", "a_label", "b_label", "where", "metric", "whole",
 
 def _identity(claim: Claim) -> tuple:
     """What a claim is about, and for a rank or an extreme the members it compares."""
-    about = tuple((k, str(claim.params.get(k))) for k in _ABOUT)
+    # "Total" and "Overall" name the same thing: a rate had "Total" before 0.2.0.
+    about = tuple((k, re.sub(r"^(?:Total|Overall) ", "", str(claim.params.get(k)))) for k in _ABOUT)
     return about + (tuple(sorted(claim.params.get("population", []))),)
 
 

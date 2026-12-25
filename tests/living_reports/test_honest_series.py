@@ -94,7 +94,7 @@ def test_the_total_of_a_breakdown_has_a_subject_and_a_period():
     out = claims_for(query, "q1", results, facts)
     (value,) = by_kind(out.claims, "value")
     assert readable(value.text, out.facts(facts)) == (
-        "Total discount rate across all region and store format pairs was 13.86% in 2025")
+        "Overall discount rate across all region and store format pairs was 13.86% in 2025")
 
 
 def test_a_period_that_the_data_does_not_fill_compares_the_same_months():

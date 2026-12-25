@@ -73,7 +73,7 @@ def test_prompt_text_lists_claims_and_context():
     brief = build_brief("Where?", query, "q1", results, claims, facts,
                         context=["Fraud loss was $48.8M in all."])
     text = prompt_text(brief)
-    assert "Claims (each one is checked against the data):" in text
+    assert "Findings (each one is checked against the data), most important first:" in text
     assert f"- {claims.claims[0].id}: " in text
     assert "Earlier sections:\n- Fraud loss was $48.8M in all." in text
 

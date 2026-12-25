@@ -5,8 +5,11 @@ import { useFact } from "./context";
 import { Fact } from "./Fact";
 import { STALE } from "./verdict";
 
-/** A fact, claim, or word token. Split keeps the groups: [text, fact, claim, word, text, …]. */
-const TOKEN = /\{(?:fact:([\w.\-+]+)|claim:([^{}\s]+)|word:([^{}\s]+))\}/g;
+/** A fact, claim, or word token, or a run of citation marks. Split keeps the groups:
+ * [text, fact, claim, word, marks, text, …]. */
+const TOKEN = /\{(?:fact:([\w.\-+]+)|claim:([^{}\s]+)|word:([^{}\s]+))\}|((?:\{cite:[^{}\s]+\})+)/g;
+/** Citations stand after the final mark, as footnote numbers do: "…at 22.04%.¹". */
+const afterMark = (text: string) => text.replace(/((?:\{cite:[^{}\s]+\})+)([.!?])/g, "$2$1");
 const FACT = /\{fact:([\w.\-+]+)\}/g;
 
 /** These kinds start with the metric ("Revenue for North rose…"); the others with a member. */
@@ -22,9 +25,9 @@ export function inlineText(claim: Claim): string {
 
 /** Plain text with fact and claim tokens. React escapes the text, so it cannot become markup. */
 export function RichText({ text }: { text: string }) {
-  const parts = text.split(TOKEN);
+  const parts = afterMark(text).split(TOKEN);
   const out = [];
-  for (let i = 0; i < parts.length; i += 4) {
+  for (let i = 0; i < parts.length; i += 5) {
     if (parts[i]) out.push(<Fragment key={i}>{parts[i]}</Fragment>);
     // A token after words of the same sentence ("Over time, {claim:…}") is mid-sentence.
     const before = (i === 0 ? parts[0] : `x${parts[i]}`).trimEnd();
@@ -32,6 +35,7 @@ export function RichText({ text }: { text: string }) {
     if (parts[i + 1] !== undefined) out.push(<Fact key={`f${i}`} id={parts[i + 1]} />);
     else if (parts[i + 2] !== undefined) out.push(<ClaimRef key={`c${i}`} id={parts[i + 2]} mid={mid} />);
     else if (parts[i + 3] !== undefined) out.push(<WordRef key={`w${i}`} id={parts[i + 3]} />);
+    else if (parts[i + 4] !== undefined) out.push(<Marks key={`m${i}`} text={parts[i + 4]} />);
   }
   return <>{out}</>;
 }
@@ -82,6 +86,19 @@ function WordRef({ id }: { id: string }) {
   return (
     <span className="claim" data-stale={isStale || undefined}>
       <span className="nowrap">{claim.word}<Cite id={id} /></span>
+      {isStale && <span className="stale-note">{STALE}</span>}
+    </span>
+  );
+}
+
+/** The findings behind a sentence that a model wrote, as small numbers at its end. */
+function Marks({ text }: { text: string }) {
+  const { claims, stale } = useClaims();
+  const ids = [...text.matchAll(/\{cite:([^{}\s]+)\}/g)].map((m) => m[1]).filter((id) => id in claims);
+  const isStale = ids.some((id) => stale.has(id));
+  return (
+    <span className="claim marks" data-stale={isStale || undefined}>
+      {ids.map((id) => <Cite key={id} id={id} />)}
       {isStale && <span className="stale-note">{STALE}</span>}
     </span>
   );

@@ -41,7 +41,7 @@ def test_a_changed_draft_is_reported(client, fake_llm, rid):
 
 def test_report_payload_carries_the_cost(client, rid):
     cost = client.get(f"/api/reports/{rid}").json()["cost"]
-    assert cost["calls"] == 2
+    assert cost["calls"] == 3
 
 
 def test_unknown_report_has_no_publication(client):

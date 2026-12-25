@@ -3,10 +3,10 @@ import type { Section } from "../lib/api";
 /**
  * How a section's own words were checked, in plain words. Code proves each claim against the
  * data. The words between the claims, and what the text leaves out, get a weaker check: a
- * second model reviews them, and its answer is a probability. The text says "not proven".
+ * model reads them in a call of its own, and its answer is a probability. The text says "not proven".
  */
-const REVIEWED = "Reviewed by a second model. Probable, not proven.";
-const OUTDATED = "Reviewed by a second model before the data changed. Not reviewed since.";
+const REVIEWED = "Checked by a model against the findings, in a call of its own. Probable, not proven.";
+const OUTDATED = "Checked by a model before the data changed. Not checked since.";
 const NOT_REVIEWED = "Not reviewed.";
 
 const WORDING = {
@@ -30,12 +30,13 @@ export function omissionText(section: Section): string {
   return review.outdated ? OUTDATED : REVIEWED;
 }
 
+const NUMBERS = "Underlined numbers are checked against the data.";
 const CHECKED_MARKS = "Underlined numbers and marked findings are checked against the data.";
 
 /**
  * The legend of a section: what code checked, and how the other words were checked.
- * Example: "Underlined numbers and marked findings are checked against the data. A second
- * model reviewed the other words: probable, not proven."
+ * Example: "Underlined numbers are checked against the data. A model checked each sentence
+ * against its numbered findings: probable, not proven."
  */
 export function legendText(section: Section): string {
   const review = section.review;
@@ -44,8 +45,8 @@ export function legendText(section: Section): string {
   if (wording === "code") return CHECKED_MARKS; // the section note already says that code wrote the words
   if (wording === "model") {
     return review?.outdated
-      ? `${CHECKED_MARKS} A second model reviewed the other words before the data changed. Not reviewed since.`
-      : `${CHECKED_MARKS} A second model reviewed the other words: probable, not proven.`;
+      ? `${NUMBERS} A model checked the sentences before the data changed. Not checked since.`
+      : `${NUMBERS} A model checked each sentence against its numbered findings: probable, not proven.`;
   }
   return `${CHECKED_MARKS} No one checked the other words.`;
 }

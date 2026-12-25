@@ -11,7 +11,7 @@ from living_reports.config import get_settings
 from living_reports.harness.providers import generate as _generate
 from living_reports.store import get_store
 
-Tier = Literal["small", "frontier", "checker"]
+Tier = Literal["small", "frontier", "checker", "verify"]
 Model = TypeVar("Model", bound=BaseModel)
 
 _PRICES = Path(__file__).parent.parent / "pricing.yaml"
@@ -34,12 +34,13 @@ class TurnCost(BaseModel):
     rung: str | None = None
 
 
-def _model_for(tier: Tier) -> str | None:
+def model_for(tier: Tier) -> str | None:
     settings = get_settings()
     return {
         "small": settings.small_model,
         "frontier": settings.frontier_model,
         "checker": settings.checker_model,
+        "verify": settings.verify_model or settings.small_model,
     }[tier]
 
 
@@ -126,7 +127,7 @@ def call_json(
     wire_schema = bound_schema(json_schema or inline_refs(schema.model_json_schema()))
     for _ in range(max_repairs + 1):
         response = _generate(
-            current, model=_model_for(tier), json_schema=wire_schema, max_tokens=max_tokens
+            current, model=model_for(tier), json_schema=wire_schema, max_tokens=max_tokens
         )
         if response is None:
             raise ModelUnavailable("No language model is available.")

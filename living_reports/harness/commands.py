@@ -17,6 +17,7 @@ from living_reports.harness.builder import (
     MAX_BARS,
     WORD_RULES,
     AskContext,
+    StoryCheck,
     _matches_rows,
     _no_rows_message,
     _problems,
@@ -28,15 +29,14 @@ from living_reports.harness.builder import (
     save_report,
     section_blocks,
     series_blocks,
-    ste_problems,
     token_hint,
-    tokenize_claims,
     with_review,
     write_checked,
 )
 from living_reports.harness.claims import cited_claims, keep_stale_facts, outdated_reviews, recheck
 from living_reports.harness.llm import TurnCost, escape_data
 from living_reports.harness.selection import Selection, with_selection  # noqa: F401 (re-exported)
+from living_reports.harness.story import Paragraph, story_text
 from living_reports.metrics.runner import Result
 from living_reports.reports.store import StoredReport, Thread
 from living_reports.semantic.kinds import ThreadPayload
@@ -54,12 +54,12 @@ from living_reports.spec.models import (
     Tile,
 )
 from living_reports.spec.validate import (
+    ANY_CLAIM,
+    CITE,
     TOKEN,
     SpecIssue,
+    aggregates,
     check_text,
-    check_word_tokens,
-    check_words,
-    tokenize_values,
     validate_spec,
 )
 from living_reports.store import Store
@@ -262,18 +262,20 @@ Rewrite = Literal["shorter", "expand", "regenerate"]
 class _Rewrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    paragraphs: list[str]
+    paragraphs: list[Paragraph]
 
 
 _TASKS = {
-    "shorter": "Rewrite these paragraphs in fewer words. Keep the most important claim tokens.",
-    "expand": "Write one new paragraph that cites a claim the current paragraphs do not cite. "
+    "shorter": "Tell the same story in fewer words. Keep the most important findings.",
+    "expand": "Write one new paragraph that continues the story with a finding the current "
+    "paragraphs do not use. "
     "Reply with that paragraph only.",
-    "regenerate": "Write the paragraphs again from the claims.",
+    "regenerate": "Write the narrative again from the findings: one or two paragraphs.",
 }
 
 _REWRITE = """You rewrite the words of one section of a business report. Reply with JSON only:
-{{"paragraphs": [str]}}
+{{"paragraphs": [[{{"text": str, "claims": [str]}}]]}}
+Each paragraph is a list of its sentences, in order.
 
 """ + WORD_RULES + """
 
@@ -344,40 +346,43 @@ def rewrite_section(
             task=_TASKS[command],
             heading=escape_data(section.heading),
             brief=brief,
-            paragraphs=escape_data("\n\n".join(old) or "None"),
+            paragraphs=escape_data(CITE.sub("", "\n\n".join(old)) or "None"),
             repair=repair,
         )
 
-    def check(words: _Rewrite):
-        paragraphs = [
-            tokenize_values(tokenize_claims(p.strip(), claims, facts), facts)
-            for p in words.paragraphs
-            if p.strip()
-        ]
-        problems = _rewrite_problems(command, paragraphs, old) + ste_problems(paragraphs)
+    checker = StoryCheck(brief, section.heading, claims, facts, aggregates(report.queries), ctx)
+
+    def publish(paragraphs: list[str]) -> tuple[list[str], StoredReport]:
         rewritten = _with_series(_with_prose(section, command, paragraphs), report, claims, facts)
         candidate = _with_section(report, index, rewritten, facts=facts)
         spec = candidate.spec.model_copy(update={"claims": claims})
         candidate.spec = recheck(spec, data.claims.claims, {ref}, facts)
         candidate.facts = keep_stale_facts(candidate.spec, facts, report.facts)
-        issues = validate_spec(candidate.spec, facts, report.queries)
-        # The new paragraphs get the narration's word guard and word-token checks. The section
-        # is not guarded as a whole: a rewrite keeps its action, which was checked when written.
-        new_claims = candidate.spec.claims
-        issues += [i for n, p in enumerate(paragraphs)
-                   for i in check_words(p, f"paragraphs.{n}")
-                   + check_word_tokens(p, f"paragraphs.{n}", new_claims, section.heading)]
-        problems += _problems(issues)
-        if issues and (hint := token_hint(paragraphs, data.by_id, facts)):
-            problems.append(hint)
+        # The section is not guarded: a rewrite keeps its action, which was checked when written.
+        problems = _rewrite_problems(command, paragraphs, old)
+        return problems + _problems(validate_spec(candidate.spec, facts, report.queries)), candidate
+
+    def check(words: _Rewrite):
+        story = checker.read(words.paragraphs)
+        paragraphs = story_text(story)
+        if problems := checker.problems(story):
+            hint = token_hint(paragraphs, data.by_id, facts)
+            return problems + ([hint] if hint else []), None
+        problems, candidate = publish(paragraphs)
         if not problems:
             texts = [b.text for b in candidate.spec.sections[index].blocks if isinstance(b, Prose)]
-            problems, review = rubric_problems(brief, texts, None, claims, facts, section.intent,
-                                               ctx.turn_id)
-            candidate.spec = with_review(candidate.spec, section.id, review)
+            notes = rubric_problems(brief, texts, None, claims, facts, section.intent, ctx.turn_id)
+            problems = notes or []
+            candidate.spec = with_review(candidate.spec, section.id, checker.review(notes is not None))
+        if problems:
+            checker.best = None  # the whole text failed, so no part of it is good on its own
         return problems, candidate
 
-    written = write_checked(prompt_for, _Rewrite, ctx, check)
+    written = write_checked(prompt_for, _Rewrite, ctx, check, checker.draft_note)
+    if written is None and (left := checker.trimmed()) is not None:
+        problems, candidate = publish(story_text(left[0]))
+        candidate.spec = with_review(candidate.spec, section.id, checker.review(False))
+        written = None if problems else (None, candidate)
     if written is None:
         return None
     _, candidate = written
@@ -390,7 +395,8 @@ def _rewrite_problems(command: Rewrite, paragraphs: list[str], old: list[str]) -
         return ["no paragraphs"]
     if command == "expand" and len(paragraphs) != 1:
         return ["write exactly one paragraph"]
-    if command == "shorter" and sum(map(len, paragraphs)) >= sum(map(len, old)):
+    size = sum(len(ANY_CLAIM.sub("x", p)) for p in paragraphs)
+    if command == "shorter" and size >= sum(len(ANY_CLAIM.sub("x", p)) for p in old):
         return ["the text is not shorter; it must be shorter than before, not longer"]
     return []
 

@@ -245,12 +245,9 @@ def test_an_unknown_claim_token_is_rejected():
 
 
 @pytest.mark.parametrize("text", [
-    "Fraud loss was consistently increasing.", "The West is the highest region.",
     "Loss grew because of bust-out fraud.", "Loss is due to fraud rings.",
-    "Telesales had more than the web.", "It rose.", "Losses are rising.",
-    "The West is the top region.", "This channel has the most loss.",
 ])
-def test_the_word_guard_rejects_claim_words_outside_tokens(text):
+def test_the_word_guard_rejects_a_cause(text):
     assert guarded(Prose(text=text)) == {"claim_word"}
 
 
@@ -304,9 +301,9 @@ def test_an_action_may_not_state_a_cause():
     assert guarded(Action(text="Act because of fraud rings.", basis=[CLAIM.id])) == {"claim_word"}
 
 
-def test_higher_than_and_lower_than_are_comparisons():
-    assert guarded(Prose(text="West was higher than East.")) == {"claim_word"}
-    assert guarded(Prose(text="West was lower than East.")) == {"claim_word"}
+def test_a_finding_in_a_sentence_is_for_the_story_check():
+    """``harness/story.py`` checks each sentence against the findings, so a list of words does not."""
+    assert guarded(Prose(text="West was higher than East, and losses are rising.")) == set()
 
 
 def test_a_cited_claim_whose_fact_is_missing_is_flagged():

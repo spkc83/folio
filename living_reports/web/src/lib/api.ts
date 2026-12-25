@@ -99,7 +99,7 @@ export type Evidence = {
   series?: EvidencePoint[] | null;
   definition?: string | null;
 };
-export type ClaimKind = "value" | "compare" | "rank" | "share" | "extreme" | "change" | "trend" | "target" | "peak";
+export type ClaimKind = "value" | "compare" | "rank" | "share" | "extreme" | "change" | "trend" | "target" | "targets" | "peak";
 /** A statement that code computed and checked. `text` can hold `{fact:id}` tokens. */
 export type Claim = {
   id: string;

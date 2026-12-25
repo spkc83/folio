@@ -223,7 +223,11 @@ def report_claims(report) -> tuple[list[Claim], list[Claim]]:
     """The claims that a report cites, and all of its candidate claims."""
     cited = [cid for s in report.spec.sections for cid in cited_claims(s)]
     claims = report.spec.claims
-    return [claims[c] for c in dict.fromkeys(cited) if c in claims], list(claims.values())
+    out = [claims[c] for c in dict.fromkeys(cited) if c in claims]
+    # "2 of the 5 categories missed the target: Grocery (..) and .." states the target of each one.
+    named = {f for c in out if c.kind == "targets" for f in c.facts}
+    out += [c for c in claims.values() if c.kind == "target" and c not in out and c.params.get("fact") in named]
+    return out, list(claims.values())
 
 
 def score(story: Story, report) -> dict[str, bool]:

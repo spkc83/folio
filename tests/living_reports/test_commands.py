@@ -22,6 +22,8 @@ def routed(**kw):
 LOSS_BY_CHANNEL = {"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"]}
 # The first claim (the breakdown's leader) is cited, so code prepends nothing.
 PROSE = "{claim:q1.extreme.max.fraud_loss}. App leads at {fact:q1.fraud_loss.App} of {fact:q1_total.fraud_loss}."
+# As stored: each value cites the finding that holds it.
+STORED = PROSE.removesuffix(".") + "{cite:q1.extreme.max.fraud_loss}."
 WORDS = {"title": "Loss by channel", "heading": "Where the loss is", "paragraphs": [PROSE], "action": None}
 
 
@@ -55,7 +57,7 @@ def test_rerun_replaces_blocks_and_keeps_matching_prose(ctx, fake_llm, report):
     saved, dropped, stale = rerun_section(report, "s1", query, ctx)
     assert dropped is False and stale is True
     assert saved.query_defs["q1"]["filters"][0]["values"] == ["East"]
-    assert prose_of(saved) == [PROSE]
+    assert prose_of(saved) == [STORED]
     assert saved.facts["q1_total.fraud_loss"].formatted != before
     assert valid(saved) == []
     assert len(fake_llm.prompts) == calls
@@ -173,7 +175,7 @@ def test_shorter_keeps_tokens_and_shrinks(ctx, fake_llm, report):
     calls = len(fake_llm.prompts)
     fake_llm.push({"paragraphs": ["Total {fact:q1_total.fraud_loss}."]})
     saved = rewrite_section(report, "s1", "shorter", ctx)
-    assert prose_of(saved) == ["Total {fact:q1_total.fraud_loss}."]
+    assert prose_of(saved) == ["Total {fact:q1_total.fraud_loss}{cite:q1.value.fraud_loss}."]
     assert len(fake_llm.prompts) == calls + 1
     prompt = fake_llm.prompts[-1]
     assert "<data>" in prompt and PROSE in prompt and "fewer words" in prompt
@@ -184,13 +186,13 @@ def test_rewrite_schema_is_bounded(ctx, fake_llm, report):
     fake_llm.push({"paragraphs": ["Total {fact:q1_total.fraud_loss}."]})
     rewrite_section(report, "s1", "shorter", ctx)
     schema = fake_llm.schemas[-1]["properties"]["paragraphs"]
-    assert schema["maxItems"] < 2000 and schema["items"]["maxLength"] < 2000
+    assert schema["maxItems"] < 2000 and schema["items"]["items"]["properties"]["text"]["maxLength"] < 2000
 
 
 def test_expand_adds_one_paragraph(ctx, fake_llm, report):
     fake_llm.push({"paragraphs": ["App carries {fact:q1.fraud_loss.App}."]})
     saved = rewrite_section(report, "s1", "expand", ctx)
-    assert prose_of(saved) == [PROSE, "App carries {fact:q1.fraud_loss.App}."]
+    assert prose_of(saved) == [STORED, "App carries {fact:q1.fraud_loss.App}{cite:q1.extreme.max.fraud_loss}."]
 
 
 def test_shorter_that_grows_fails_and_changes_nothing(ctx, fake_llm, report):
@@ -204,7 +206,7 @@ def test_shorter_that_grows_fails_and_changes_nothing(ctx, fake_llm, report):
 def test_regenerate_with_a_raw_number_is_repaired(ctx, fake_llm, report):
     fake_llm.push({"paragraphs": ["Loss rose 38%."]}, {"paragraphs": ["Loss reached {fact:q1_total.fraud_loss}."]})
     saved = rewrite_section(report, "s1", "regenerate", ctx)
-    assert prose_of(saved) == ["Loss reached {fact:q1_total.fraud_loss}."]
+    assert prose_of(saved) == ["Loss reached {fact:q1_total.fraud_loss}{cite:q1.value.fraud_loss}."]
     assert "raw_number" in fake_llm.prompts[-1]
 
 
@@ -308,15 +310,15 @@ def test_a_rewrite_reads_the_brief_and_may_cite_claims(ctx, fake_llm, cited):
     fake_llm.push({"paragraphs": ["{claim:q1.value.fraud_loss}."]})
     saved = rewrite_section(cited, "s1", "shorter", ctx)
     assert prose_of(saved) == ["{claim:q1.value.fraud_loss}."]
-    assert "Claims (each one is checked against the data):" in fake_llm.prompts[-1]
+    assert "Findings (each one is checked against the data), most important first:" in fake_llm.prompts[-1]
     assert valid(saved) == []
 
 
-def test_a_rewrite_with_a_claim_word_is_repaired(ctx, fake_llm, cited):
+def test_a_rewrite_that_cites_no_finding_is_repaired(ctx, fake_llm, cited):
     fake_llm.push({"paragraphs": ["Loss is rising."]}, {"paragraphs": ["{claim:q1.value.fraud_loss}."]})
     saved = rewrite_section(cited, "s1", "regenerate", ctx)
     assert prose_of(saved) == ["{claim:q1.value.fraud_loss}."]
-    assert "claim_word" in fake_llm.prompts[-1]
+    assert "no_finding" in fake_llm.prompts[-1]
 
 
 def test_a_rerun_marks_a_cited_claim_that_no_longer_holds(ctx, fake_llm, cited):

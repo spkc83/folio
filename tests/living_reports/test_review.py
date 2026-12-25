@@ -23,7 +23,8 @@ def routed(query):
 
 
 @pytest.fixture
-def ctx(store2):
+def ctx(store2, monkeypatch):
+    monkeypatch.setenv("LR_SMALL_MODEL", "fake-small")
     return AskContext(store=store2, reports=ReportStore(store2), source_id="duckdb_demo")
 
 
@@ -48,7 +49,7 @@ def _review(ctx, fake_llm, words):
 
 
 def test_free_words_that_a_model_reviewed_are_marked_reviewed_not_proven(ctx, fake_llm, judge):
-    assert _review(ctx, fake_llm, STORY) == Review(wording="model", omissions="model", model="ollama/d3:4b")
+    assert _review(ctx, fake_llm, STORY) == Review(wording="model", omissions="model", model="fake-small")
 
 
 def test_only_connecting_words_are_checked_by_code(ctx, fake_llm, judge):
@@ -56,10 +57,10 @@ def test_only_connecting_words_are_checked_by_code(ctx, fake_llm, judge):
     assert review.wording == "connectors" and review.omissions == "model"
 
 
-def test_with_no_decision_model_the_words_are_not_reviewed(ctx, fake_llm, monkeypatch):
+def test_with_no_decision_model_the_sentences_are_still_checked(ctx, fake_llm, monkeypatch):
     monkeypatch.delenv("LR_DECIDE_MODEL", raising=False)
     monkeypatch.delenv("LR_JUDGE_MODEL", raising=False)
-    assert _review(ctx, fake_llm, STORY) == Review(wording="none", omissions="none")
+    assert _review(ctx, fake_llm, STORY) == Review(wording="model", omissions="none", model="fake-small")
 
 
 def test_with_no_decision_model_connecting_words_are_still_checked_by_code(ctx, fake_llm, monkeypatch):
@@ -82,7 +83,7 @@ def test_a_rewrite_reviews_the_new_words(ctx, fake_llm, judge):
     fake_llm.push(routed(LOSS_BY_CHANNEL), CONNECTORS)
     report = ctx.reports.get(answer("Where?", None, ctx).report_id)
     fake_llm.push({"paragraphs": ["Here is the clear picture: {claim:q1.value.fraud_loss}."]})
-    saved = rewrite_section(report, "s1", "shorter", ctx)
+    saved = rewrite_section(report, "s1", "regenerate", ctx)
     assert saved.spec.sections[0].review.wording == "model"
 
 
@@ -121,10 +122,10 @@ def test_a_refresh_with_new_values_marks_the_review_outdated(orders_file, fake_l
         rid = client.post("/api/ask", json={"question": "Where?"}, headers={"X-LR-User": "ana"}).json()["report_id"]
         reports = ReportStore(get_store())
         report = reports.get(rid)
-        report.spec.sections[0].review = Review(wording="model", omissions="model", model="ollama/d3:4b")
+        report.spec.sections[0].review = Review(wording="model", omissions="model", model="fake-small")
         reports.save(report)
         fake_llm.push({"claims": []})
         client.post("/api/sources/duckdb_demo/advance")
         review = client.get(f"/api/reports/{rid}").json()["spec"]["sections"][0]["review"]
-    assert review == {"wording": "model", "omissions": "model", "model": "ollama/d3:4b", "outdated": True,
+    assert review == {"wording": "model", "omissions": "model", "model": "fake-small", "outdated": True,
                       "reason": None}

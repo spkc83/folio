@@ -94,7 +94,7 @@ def test_command_needs_editing_rights(client, fake_llm, rid):
     assert version(client, rid) == before
     fake_llm.push({"paragraphs": ["Total {fact:q1_total.fraud_loss}."]})
     r = client.post(f"{section_url(rid)}/command", json={"command": "shorter"}, headers={"X-LR-User": "ana"})
-    assert r.status_code == 200 and r.json()["kind"] == "ok" and r.json()["cost"]["calls"] == 1
+    assert r.status_code == 200 and r.json()["kind"] == "ok" and r.json()["cost"]["calls"] == 2  # write, check
 
 
 def test_remove_the_only_section_is_409(client, rid):
@@ -223,8 +223,8 @@ def test_report_cost_accumulates(client, fake_llm, rid):
     fake_llm.push({"paragraphs": ["Total {fact:q1_total.fraud_loss}."]})
     client.post(f"{section_url(rid)}/command", json={"command": "shorter"})
     cost = version(client, rid)["cost"]
-    assert cost["calls"] == before["calls"] + 1
-    assert cost["input_tokens"] == before["input_tokens"] + 100
+    assert cost["calls"] == before["calls"] + 2
+    assert cost["input_tokens"] == before["input_tokens"] + 200
 
 
 def test_query_route_bounds_its_lists(client, rid):

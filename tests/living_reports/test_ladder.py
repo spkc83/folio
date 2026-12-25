@@ -68,7 +68,7 @@ def test_validation_failure_moves_up_and_costs_are_kept(ctx, fake_llm):
     fake_llm.push("x", "y", "z", ROUTED, WORDS)
     r = run_ladder("Orders by region?", None, ctx)
     assert r.rung == "frontier" and r.answer.kind == "report"
-    assert r.attempts == ["small_spec", "frontier"] and r.answer.cost.calls == 5
+    assert r.attempts == ["small_spec", "frontier"] and r.answer.cost.calls == 6
 
 
 def test_bad_narration_moves_up(ctx, fake_llm):

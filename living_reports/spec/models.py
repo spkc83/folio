@@ -149,7 +149,8 @@ class Section(_Strict):
     review: Review | None = None
 
 
-ClaimKind = Literal["value", "compare", "rank", "share", "extreme", "change", "trend", "target", "peak"]
+ClaimKind = Literal["value", "compare", "rank", "share", "extreme", "change", "trend", "target", "targets",
+                    "peak"]
 
 
 class EvidenceRow(BaseModel):

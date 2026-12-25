@@ -55,25 +55,25 @@ def test_no_judge_model_means_no_verdict(monkeypatch, store):
     assert judge.unsupported(["Fine."], FACTS, LABELS, "q", "t") is None
 
 
-def test_the_rubric_asks_four_questions_about_the_whole_text(server):
-    server.p = {"r1": 0.01, "r3": 0.01}  # "no" is the passing answer for these
+def test_the_rubric_asks_three_questions_about_the_whole_text(server):
+    server.p = {"r3": 0.01}  # "no" is the passing answer
     assert judge.rubric("brief", "text", "q?", has_action=True, turn_id="t") == []
     body = server.sent[0]
-    assert set(body["questions"]) == {"r1", "r2", "r3", "r4"}
+    assert set(body["questions"]) == {"r2", "r3", "r4"}
     assert body["state"] == {"question": "q?", "brief": "brief", "text": "text"}
 
 
 def test_the_rubric_skips_the_action_item_without_an_action(server):
     judge.rubric("brief", "text", "q?", has_action=False, turn_id="t")
-    assert set(server.sent[0]["questions"]) == {"r1", "r2", "r3"}
+    assert set(server.sent[0]["questions"]) == {"r2", "r3"}
 
 
 def test_a_failed_rubric_item_is_a_repair_note(server):
-    # r1 must be "no": a high probability fails it. r2 must be "yes": a low one fails it.
-    server.p = {"r1": 0.9, "r2": 0.1, "r3": 0.1}
+    # r3 must be "no": a high probability fails it. r2 must be "yes": a low one fails it.
+    server.p = {"r2": 0.1, "r3": 0.9}
     notes = judge.rubric("brief", "text", "q?", has_action=False, turn_id="t")
     assert len(notes) == 2
-    assert "outside the cited claims" in notes[0] and "does not answer the question" in notes[1]
+    assert "does not answer the question" in notes[0] and "most important claim" in notes[1]
 
 
 def test_no_judge_model_means_no_rubric(monkeypatch, store):

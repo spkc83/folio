@@ -161,30 +161,29 @@ The certified question set is the durable asset of Folio. Each row is one pair: 
 
 ### Claims and evidence
 
-Code computes each statement of fact. The model selects the statements and writes the sentences around them. For each section, code builds a data brief: what the query counted, a compact table, and the candidate claims. The model writes its own sentences. A value is a `{fact:id}` token, the finding word of a claim is a `{word:id}` token ("highest", "below"), and a full claim is a `{claim:id}` token. Example: "Electronics gross margin was {fact:…}, {word:…} the target of {fact:…}." shows as "Electronics gross margin was 25.70%, below the target of 35.00%." Code checks the draft against seven rules:
+Code computes the findings and each number. The model tells the story in its own words. For each section, code builds a data brief: what the query counted, a compact table, and the findings (claims) in order of importance. The model writes one or two paragraphs and names the findings that support each sentence. A value is a `{fact:id}` token. A supporting finding is a `{cite:id}` token, which shows as a citation number. Example: "Outlet had the highest discount rate among the three formats, at {fact:…}{cite:…}." shows as "Outlet had the highest discount rate among the three formats, at 22.04%.¹"
 
-- Each token names a known claim.
-- A sentence with a word token holds one of the claim's own values, names the claim's members and no other member, and does not negate the word. The heading can name the values that the section's filters fix, in place of each sentence.
-- Outside a token, the text has no digit and no word of trend, rank, comparison, judgment ("worse", "missed the target"), or cause.
-- A title or a heading has no token.
-- A recommendation names the claims that it rests on.
-- No two sentences start with the same words, and a section cites at most 5 claims.
-- A sentence has at most 25 words and cites at most 2 claims. The text uses plain words ("use", not "utilize").
+If code writes each finding word ("highest", "below"), the sentences are correct, but they read as a list of facts. Thus the model writes the words, and each sentence gets two checks:
+
+- **Code** rejects what it can define: a digit outside a date or a token, a word of cause, an unknown id, a sentence with no finding, a ratio used as a difference, a wrong aggregate word, and more than 45 words.
+- **A model** reads each sentence against the findings, in a call of its own (`harness/story.py`). No answer counts as "not supported".
+
+Only the sentences that fail go back to the writer. After the last draft, code removes the sentences that still fail and checks what is left again. If more than half of the best draft failed, the ladder asks the frontier model, and then code writes the section from its top claims. A title and a heading are plain labels. A recommendation names the claims that it rests on.
 
 The claims use the business fields of a metric. `better` (`higher` or `lower`) adds "a change for the worse" to a change, and "each a change for the better" to a trend that moves one way. A rank or an extreme states only its place ("the highest return rate"), with no "best" or "worst". `target` makes a target claim: "Gross margin for Outlet was 25.60%, below the target of 35.00%". The total of a breakdown reads "Total gross margin across all store formats was 33.46%, below the target of 35.00%". `better` decides whether a side is a miss, and a miss leads the section. The target is a derived fact, so the evidence shows it next to the value.
 
 A true claim can still hide what the data shows. Four rules prevent this:
 
-- A change names a turn between its ends: "rose sharply from 10.00% in Jan 2025 to 13.00% in Mar 2025 (+30.0%), a change for the worse, after a low of 8.00% in Feb 2025". A change has no word token, so the writer cites the full claim with its periods.
+- A change names a turn between its ends: "rose sharply from 10.00% in Jan 2025 to 13.00% in Mar 2025 (+30.0%), a change for the worse, after a low of 8.00% in Feb 2025".
 - A change of a sum never ends in a partial period. A sum over Oct–Nov is not comparable with a sum over a full quarter.
 - A breakdown by two dimensions also gets the result by each dimension alone. Example: in "discount rate by region and store format", each Outlet pair is near 23% and each other pair is near 11%. The claims "Outlet had the highest discount rate of the 3 store formats (23.04%)" and "Outlet's discount rate (23.04%) was 2.1× Flagship's (11.00%)" lead the section.
 - When the text cites a claim whose values the main chart does not draw, a small chart of those values shows under it (a `series` block). A change, a trend, or a peak gets a line of its series, for example "Discount rate for Flagship by quarter" in a section by region, or by quarter in a section by month. A comparison on one dimension of a two-dimension table gets bars of its rows. Claims whose points are on the same chart share it. A value that is one row of the main query cites that row, so the main chart marks it.
 
 A decision model judges four items that code cannot check. Do the model's own words add a finding that no claim states? Does the text answer the question? Does it leave out an important claim? Does a recommendation follow from its claims? After `narrate_attempts` drafts, the ladder asks the frontier model when one is set. When the last rung also fails, code writes the section, and the report says so. Each claim keeps its evidence: what was counted, the comparison rows, the series, and the definition. The page shows the evidence from a citation number. After new data loads, code checks each claim again. It marks each claim that the new data does not support.
 
-The report shows two levels of assurance apart. Code proves each claim. The words between the claims, and what the text leaves out, get a weaker check. Each section stores a `review`: the words were only connecting words (checked by code), reviewed by a decision model (probable, not proven), written by code, or not reviewed. It also records whether a decision model checked for a left-out claim. The Evidence view shows these three lines for each section. The evidence of a claim tells which check read the other words of its paragraph, for example "A second model read the other words of the paragraph. Code did not check them." A section that code wrote says which check the last draft failed. A refresh or a chip change that moves a value that the model read marks the review as older than the data.
+The report shows two levels of assurance apart. Code proves each number and each claim. The sentences, and what the text leaves out, get a weaker check: a model reads them, and the result is probable, not proven. Each section stores the result in `review`, and the Evidence view shows it. A section that code wrote says which check the last draft failed. A refresh or a chip change that moves a value that the model read marks the review as older than the data.
 
-The checks guarantee that the text matches the facts. They do not guarantee the facts, which depend on the definitions and the query engine.
+The checks guarantee that each number in the text is a computed fact. They make it probable that each sentence agrees with the findings. They do not guarantee the facts, which depend on the definitions and the query engine.
 
 ### Visual direction
 
@@ -452,7 +451,7 @@ The module `harness/commands.py` holds each operation on one section. Each opera
 - `rerun_section` runs an edited query for one section. It keeps each paragraph whose tokens still resolve and removes the others. It makes no model call.
 - `with_selection` adds what the reader selected to the routed query, in this order: the filters of the selected section, the filters of the question, the member keys of the selected number, and the selected filters. A later filter on the same member replaces an earlier one. A selected month range sets the dates.
 - `swap_chart`, `remove_section`, `edit_prose`, `reorder_blocks`, and `remove_block` make no model call.
-- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with at most `narrate_attempts` attempts. The words pass `tokenize_values`, `validate_spec`, the word guard, the word-token checks (`check_word_tokens`), the sentence rules, and the judge. If each attempt fails, nothing changes.
+- `rewrite_section` (Shorter, Expand, Regenerate wording) makes one structured call for each attempt, with at most `narrate_attempts` attempts. The words pass the same sentence checks as a new narrative (`StoryCheck`), `validate_spec`, and the judge. After the last attempt, code removes the sentences that failed. If more than half failed, nothing changes.
 
 Section ids are stable. Example: if a person removes `s1` from a report with `s1` and `s2`, the next question makes `s3` and its query `q3`. A removal closes the threads on the section, and a chip change closes the threads on numbers that no longer exist.
 

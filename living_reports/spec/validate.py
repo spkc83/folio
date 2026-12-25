@@ -32,7 +32,8 @@ from living_reports.spec.models import (
 TOKEN = re.compile(r"\{fact:([\w.\-+]+)\}")
 CLAIM = re.compile(r"\{claim:([\w.\-+]+)\}")
 WORD = re.compile(r"\{word:([\w.\-+]+)\}")
-ANY_CLAIM = re.compile(r"\{(claim|word):([\w.\-+]+)\}")
+CITE = re.compile(r"\{cite:([\w.\-+]+)\}")  # a finding that supports a sentence: a mark, no words
+ANY_CLAIM = re.compile(r"\{(claim|word|cite):([\w.\-+]+)\}")
 # Words that state a trend, a rank, or a comparison. Only a claim may state these in prose.
 FINDING_WORDS = (
     r"increas\w*|decreas\w*|grow\w*|grew|declin\w*|ris(?:e|es|en|ing)|rose|fell"
@@ -55,7 +56,11 @@ _MONTHS = (
 # A date names a period. It is a label, not a measured value, so it does not need a trace.
 _DATES = re.compile(
     rf"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b"
-    rf"|\b(?:(?:{_MONTHS})\.?|Q[1-4]|H[12]|in|of|for|during|from|to|since|until|by|and|year)\s+(?:19|20)\d\d\b(?!-\d)"
+    rf"|\b(?:(?:{_MONTHS})\.?|Q[1-4]|H[12]|in|of|for|during|from|to|since|until|by|and|year)\s+(?:19|20)\d\d\b(?!-\d)(?:\s+(?:H[12]|Q[1-4])\b)?"
+    rf"|\b(?:19|20)\d\d\s+(?:H[12]|Q[1-4]|half|quarter)"
+    rf"|\b(?:Q[1-4]|H[12])\b"
+    # "the 2025 rate", "the late-2024 low". A count reads "there were 2025 orders": not a date.
+    rf"|(?<!was )(?<!were )(?<!are )(?<!had )(?<!has )(?<!is )(?<![$€£\d.,])\b(?:19|20)\d\d(?=[\s-][a-z])"
     rf"|\b(?:19|20)\d\d(?=\s+(?:to|and|through)\b|[.,;:]|$)",
     re.IGNORECASE,
 )
@@ -156,7 +161,7 @@ def check_aggregates(
 
 def _outside(text: str) -> str:
     """The text that the writer wrote: the text outside fact, claim, and word tokens."""
-    return ANY_CLAIM.sub(" ", TOKEN.sub(" ", text))
+    return ANY_CLAIM.sub(" ", TOKEN.sub(" ", CITE.sub("", text)))
 
 
 def check_text(
@@ -284,6 +289,19 @@ def _plain(text: str, path: str, facts, claims, guarded: bool) -> list[SpecIssue
     return issues + (check_words(text, path) if guarded else [])
 
 
+def label_ok(text: str, names: list[str], claims: dict[str, Claim]) -> bool:
+    """True when ``text`` is a plain label (no token, number, or finding) that has each name.
+
+    A label of names alone ("Click & collect, East") does not say what the section shows."""
+    if _plain(text, "", {}, claims, True):
+        return False
+    rest = text
+    for name in names:
+        rest = re.sub(re.escape(name), " ", rest, flags=re.IGNORECASE)
+    return bool(re.search(r"\w{3}", rest)) and all(
+        _names(n, _without_breakdowns(text, claims)) for n in names)
+
+
 def validate_spec(
     spec: ReportSpec,
     facts: dict[str, Fact],
@@ -309,7 +327,9 @@ def validate_spec(
                 issues += _claim_facts(block.text, where, facts, claims)
                 issues += check_aggregates(block.text, where, facts, aggs)
                 if guarded:
-                    issues += check_words(block.text, where, action=isinstance(block, Action))
+                    # The story check read each sentence (harness/story.py). Code still refuses
+                    # a cause: no finding can show one.
+                    issues += check_words(block.text, where, action=True)
                     issues += check_word_tokens(block.text, where, claims, section.heading)
                 if isinstance(block, Action):
                     issues += _basis(block, where, claims, guarded)

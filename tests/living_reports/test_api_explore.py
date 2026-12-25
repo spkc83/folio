@@ -123,7 +123,7 @@ def test_the_payload_sends_definitions_in_the_engine_form(client, rid):
 
 def test_drill_on_a_monthly_section_matches_the_export_drill(client, fake_llm):
     monthly = {**ROUTED, "query": {"metrics": ["fraud_loss"], "time": {"grain": "month"}}}
-    fake_llm.push(monthly, {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push(monthly, WORDS)
     rid = client.post("/api/ask", json={"question": "Trend?"}).json()["report_id"]
     r = client.post(f"/api/reports/{rid}/drill", json={"ref": "q1", "by": "orders.fraud_type", "member": {}})
     assert r.status_code == 200

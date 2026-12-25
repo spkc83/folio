@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     small_model: str | None = None
     frontier_model: str | None = None
     checker_model: str | None = None
+    # The model that checks each sentence of a narrative against its findings. Default: the writer's.
+    verify_model: str | None = None
     # A decision model (``/v1/systemone``) for choices, and the judge of the narrative.
     # Each step is off when its model is not set. The judge defaults to the decision model.
     decide_model: str | None = None

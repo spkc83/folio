@@ -72,12 +72,6 @@ def unsupported(
 
 # Each rubric item: the question, the passing answer, and the repair note when it fails.
 RUBRIC = {
-    "r1": ("free_text is the writer's own words. Code wrote and checked each [cited claim], "
-           "[cited word], and [value] in it. Do the writer's own words add a fact, a comparison, "
-           "a trend, or a cause that these do not state, such as \"slightly\", \"strong growth\", "
-           "or \"because of\"?", False,
-           "The writer's own words, outside the cited claims, add a finding that no claim states. "
-           "State findings only with word tokens, value tokens, and claim tokens."),
     "r2": ("Does the text answer the question?", True,
            "The text does not answer the question. Cite the claims that answer it."),
     "r3": ("Is the most important claim in the brief (the first one in the list) left out of the text?",
@@ -89,7 +83,7 @@ RUBRIC = {
 
 
 # Words that connect claims and cannot state a fact on their own. When the writer's own words
-# are only these, code passes R1 without a model call.
+# are only these, the text states nothing beyond its claims, and no model needs to read it.
 CONNECTORS = frozenset(
     "in short also and then next finally first second third overall meanwhile by contrast "
     "however still so here is are the a an to sum up put simply for context as well on other "
@@ -103,18 +97,14 @@ def only_connectors(free_text: str) -> bool:
     return all(w in CONNECTORS for w in re.findall(r"[a-z]+", words))
 
 
-def rubric(brief: str, text: str, question: str, has_action: bool, turn_id: str,
-           free_text: str | None = None) -> list[str] | None:
+def rubric(brief: str, text: str, question: str, has_action: bool,
+           turn_id: str) -> list[str] | None:
     """The repair notes of the failed rubric items, or ``None`` when no judge is available.
 
     ``brief`` is the data brief as the writer read it. ``text`` is the rendered output: each
     claim written out in [square brackets], each value written out."""
     items = {k: v for k, v in RUBRIC.items() if has_action or k != "r4"}
-    if free_text is not None and only_connectors(free_text):
-        items.pop("r1")  # connecting words alone cannot state a fact
     state = {"question": question, "brief": brief, "text": text}
-    if free_text is not None:
-        state["free_text"] = free_text
     answers = decide.ask(state, {k: decide.noul(q) for k, (q, _, _) in items.items()}, "judge", turn_id)
     if answers is None:
         return None

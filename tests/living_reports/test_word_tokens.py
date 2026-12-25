@@ -1,4 +1,6 @@
-"""Word tokens: the writer writes its own sentence, and code writes each finding word.
+"""Word tokens, in the text of reports from before the story check (test_story.py).
+
+The writer wrote its own sentence, and code wrote each finding word.
 
 "North had the {word:<id>} return rate at {fact:<id>}" renders "North had the highest return
 rate at 6.08%". The model never types "highest", "below", or "rose": code takes each from a
@@ -7,7 +9,7 @@ own value, names the claim's member and no other member, and does not negate the
 """
 import pytest
 
-from living_reports.harness.builder import AskContext, answer, free_words, ste_problems, style_problems
+from living_reports.harness.builder import AskContext, answer, free_words
 from living_reports.harness.claims import cited_claims, claims_for, render_claims, word_of
 from living_reports.reports.store import ReportStore
 from living_reports.spec.models import Claim
@@ -140,13 +142,6 @@ def test_a_word_token_cites_its_claim(regions):
     assert cited_claims(section) == [top.id]
 
 
-def test_a_word_token_counts_as_one_word_and_one_claim():
-    sentence = "South had the {word:a} loss at {fact:x}, and West the {word:b} at {fact:y}, and {claim:c}."
-    (problem,) = ste_problems([sentence])
-    assert problem.startswith("crowded_sentence:") and "3 claims" in problem
-    assert style_problems(["South had the {word:a} loss at {fact:x}."]) == []
-
-
 def test_the_judge_sees_a_word_token_as_a_cited_word():
     assert free_words(["South had the {word:a} loss at {fact:x}."]) == \
         "South had the [cited word] loss at [value]."
@@ -182,50 +177,6 @@ def _section_claims(ctx):
     return out.claims
 
 
-def test_the_prompt_lists_each_claim_word_and_its_values(ctx, fake_llm):
-    claims = _section_claims(ctx)
-    top = next(c for c in by_kind(claims, "extreme") if c.params["which"] == "max")
-    fake_llm.push(routed(LOSS_BY_CHANNEL), {"title": "Loss", "heading": "Loss", "action": None,
-                                            "paragraphs": [f"{{claim:{top.id}}}."]})
-    answer("Where?", None, ctx)
-    prompt = fake_llm.prompts[1]
-    assert f"{{word:{top.id}}}" in prompt and '"highest"' in prompt
-    assert f"{{fact:{top.params['fact']}}}" in prompt
-
-
-def test_a_draft_with_word_tokens_is_published_and_covers_its_claims(ctx, fake_llm):
-    claims = _section_claims(ctx)
-    top = next(c for c in by_kind(claims, "extreme") if c.params["which"] == "max")
-    covered = claims[:2]
-    sentences = []
-    for c in covered:
-        if c.word and c.about:
-            fact = c.params.get("fact") or c.params.get("last")
-            sentences.append(f"For {c.about[-1]}, it was {{word:{c.id}}} at {{fact:{fact}}}.")
-        else:
-            sentences.append(f"In short, {{claim:{c.id}}}.")
-    draft = {"title": "Loss", "heading": "Where the loss is", "action": None, "paragraphs": [" ".join(sentences)]}
-    fake_llm.push(routed(LOSS_BY_CHANNEL), draft)
-    report = ctx.reports.get(answer("Where?", None, ctx).report_id)
-    section = report.spec.sections[0]
-    assert section.narration == "model"
-    (prose, *_) = [b.text for b in section.blocks if b.type == "prose"]
-    assert prose == draft["paragraphs"][0]  # no lead claim was added: the words cover the claims
-    assert set(c.id for c in covered) <= set(cited_claims(section))
-    assert top.id in report.spec.claims
-
-
-def test_a_typed_finding_word_is_still_rejected(ctx, fake_llm):
-    claims = _section_claims(ctx)
-    top = next(c for c in by_kind(claims, "extreme") if c.params["which"] == "max")
-    typed = {"title": "Loss", "heading": "Loss", "action": None,
-             "paragraphs": [f"{top.params['member']} had the highest loss at {{fact:{top.params['fact']}}}."]}
-    fake_llm.push(routed(LOSS_BY_CHANNEL), typed, typed, typed)
-    answer("Where?", None, ctx)
-    assert "claim_word" in fake_llm.prompts[2]
-    assert "{word:" in fake_llm.prompts[2]  # the repair note names the word token to use
-
-
 def test_claim_model_defaults_keep_old_reports_valid():
     old = Claim.model_validate({"id": "q1.value.x", "kind": "value", "text": "t", "facts": [], "query_ref": "q1"})
     assert old.word is None and old.about == []
@@ -248,14 +199,6 @@ def test_a_trend_word_needs_one_of_its_points(regions):
     assert check_word_tokens(ok, "p", by_id) == []
     (issue,) = check_word_tokens(f"Fraud loss for West {{word:{trend.id}}}.", "p", by_id)
     assert issue.code == "word_without_value"
-
-
-def test_r1_asks_about_the_writers_own_additions():
-    from living_reports.harness.judge import RUBRIC, only_connectors
-    question, _, note = RUBRIC["r1"]
-    assert "[cited word]" in question and "add" in question
-    assert "outside the cited claims" in note
-    assert only_connectors("In short, [cited claim]. Also [cited word] [value].")
 
 
 # --- a claim token inside a sentence --------------------------------------------------------
@@ -295,40 +238,6 @@ def test_lower_case_leaves_an_acronym_alone():
     assert inline_text("North had the highest revenue", "extreme") == "North had the highest revenue"
 
 
-# --- the section commands -------------------------------------------------------------------
-
-
-def _cited_report(ctx, fake_llm):
-    claims = _section_claims(ctx)
-    top = next(c for c in by_kind(claims, "extreme") if c.params["which"] == "max")
-    draft = {"title": "Loss", "heading": "Loss", "action": None, "paragraphs": [f"{{claim:{top.id}}}."]}
-    fake_llm.push(routed(LOSS_BY_CHANNEL), draft)
-    return ctx.reports.get(answer("Where?", None, ctx).report_id), top
-
-
-def test_a_rewrite_checks_its_word_tokens(ctx, fake_llm):
-    """Shorter, Expand, and Regenerate get the same word-token checks as narration."""
-    from living_reports.harness.commands import rewrite_section
-    report, top = _cited_report(ctx, fake_llm)
-    member, fact = top.params["member"], top.params["fact"]
-    bare = {"paragraphs": [f"{member} had the {{word:{top.id}}} loss."]}
-    good = {"paragraphs": [f"{member} had the {{word:{top.id}}} loss at {{fact:{fact}}}."]}
-    fake_llm.push(bare, good)
-    saved = rewrite_section(report, "s1", "regenerate", ctx)
-    assert "word_without_value" in fake_llm.prompts[-1]
-    (prose, *_) = [b.text for b in saved.spec.sections[0].blocks if b.type == "prose"]
-    assert prose == good["paragraphs"][0]
-
-
-def test_a_rewrite_with_a_negated_word_fails_and_changes_nothing(ctx, fake_llm):
-    from living_reports.harness.commands import rewrite_section
-    report, top = _cited_report(ctx, fake_llm)
-    negated = {"paragraphs": [f"{top.params['member']} did not have the {{word:{top.id}}} loss "
-                              f"({{fact:{top.params['fact']}}})."]}
-    fake_llm.push(negated, negated, negated)
-    assert rewrite_section(report, "s1", "regenerate", ctx) is None
-    assert "negated_word" in fake_llm.prompts[-1]
-    assert ctx.reports.get(report.id).version == report.version
 
 
 # --- a section that its filters narrow ------------------------------------------------------
@@ -428,15 +337,6 @@ def test_a_narrowed_section_is_written_by_the_model(ctx, fake_llm):
     assert "covers only: West" in fake_llm.prompts[1]
 
 
-def test_the_repair_note_says_what_to_name(ctx, fake_llm):
-    low = _narrowed_low(ctx)
-    fake_llm.push(routed(NARROWED), _draft(low, "Fraud loss"), _draft(low, "Fraud loss in West"))
-    section = ctx.reports.get(answer("Where?", None, ctx).report_id).spec.sections[0]
-    assert section.narration == "model"
-    note = fake_llm.prompts[2].split("Your last answer was rejected: ")[1]
-    assert "word_wrong_member" in note and "must name West" in note
-
-
 def test_a_rewrite_counts_the_filter_in_the_heading(ctx, fake_llm):
     from living_reports.harness.commands import rewrite_section
     low = _narrowed_low(ctx)
@@ -447,17 +347,6 @@ def test_a_rewrite_counts_the_filter_in_the_heading(ctx, fake_llm):
     fake_llm.push(new)
     saved = rewrite_section(report, "s1", "regenerate", ctx)
     assert saved is not None and any("showed" in getattr(b, "text", "") for b in saved.spec.sections[0].blocks)
-
-
-def test_the_brief_says_that_a_change_is_cited_whole():
-    """A change has no word token. A writer that restates it types "fell", which is rejected."""
-    from living_reports.harness.brief import _claim_line, _option
-    claims, facts = _claims(series_case())
-    known = facts if isinstance(facts, dict) else {f.id: f for f in facts}
-    change = by_kind(claims, "change")[0]
-    assert f"cite it whole as {{claim:{change.id}}}" in _claim_line(_option(change, known))
-    (trend,) = by_kind(claims, "trend")
-    assert "cite it whole" not in _claim_line(_option(trend, known))
 
 
 def test_the_note_on_a_typed_word_names_both_tokens():

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The model writes each narrative as one or two connected paragraphs in its own words. Before, code wrote each finding word, and a section read as a list of short facts.
+- A second model call checks each sentence against the findings. Only the sentences that fail go back to the writer. **The words are now probable, not proven.** The numbers are still written by code.
+- Members that miss the same target are one finding: "2 of the 5 categories missed the gross margin target of 35.00%: ...".
+- The total of a rate reads "Overall gross margin", not "Total gross margin".
+- Citations show as small numbers after each sentence.
+
+### Added
+
+- `LR_VERIFY_MODEL` sets the model that checks the sentences. The default is `LR_SMALL_MODEL`.
+
 ## 0.2.0
 
 This release makes the semantic model easier to build on an unfamiliar database and keeps it current after the database changes. Folio detects and proposes. A person confirms.

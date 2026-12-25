@@ -250,3 +250,15 @@ test("a claim that starts a sentence keeps its capital", () => {
   const { container } = paragraph("In short. {claim:q2.trend.West.half}.");
   expect(container.querySelector("p")!.textContent).toMatch(/^In short\. Fraud loss for West /);
 });
+
+test("a sentence that a model wrote shows its findings as quiet numbers, and marks a stale one", () => {
+  const [a, b] = Object.keys(CLAIMS_SPEC.claims ?? {});
+  const spec = { ...CLAIMS_SPEC, sections: [{ ...CLAIMS_SPEC.sections[0], stale_claims: [b],
+    blocks: [{ type: "prose" as const, text: `West is small{cite:${a}}. South leads{cite:${b}}.` }] }] };
+  expect(citationOrder(spec)).toEqual([a, b]);
+  const { container } = renderWith(() => <ClaimsProvider spec={spec}><RichText text={spec.sections[0].blocks[0].text} /></ClaimsProvider>);
+  expect(container.querySelectorAll(".marks .cite")).toHaveLength(2);
+  expect(container.textContent).not.toContain("{cite");
+  expect(container.querySelector(".marks")?.previousSibling?.textContent).toMatch(/small\.$/);
+  expect(container.querySelectorAll('.marks[data-stale="true"]')).toHaveLength(1);
+});

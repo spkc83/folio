@@ -6,9 +6,9 @@ import "./evidence.css";
 
 /**
  * `{claim:id}` (the claim's whole sentence) or `{word:id}` (the claim's finding word in the
- * writer's sentence) in report text. A claim id can hold any character but braces and spaces.
+ * writer's sentence) or `{cite:id}` (a finding that supports the sentence) in report text. A claim id can hold any character but braces and spaces.
  */
-export const CLAIM_TOKEN = /\{(?:claim|word):([^{}\s]+)\}/g;
+export const CLAIM_TOKEN = /\{(?:claim|word|cite):([^{}\s]+)\}/g;
 
 const tokens = (text: string) => [...text.matchAll(CLAIM_TOKEN)].map((m) => m[1]);
 

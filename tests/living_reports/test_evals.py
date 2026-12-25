@@ -44,7 +44,7 @@ def test_right_query_is_correct(ctx, fake_llm):
 
 
 def test_wrong_value_is_incorrect(ctx, fake_llm):
-    fake_llm.push({**ROUTED, "query": {"metrics": ["fraud_loss"], "dimensions": ["dealers.region"]}}, {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push({**ROUTED, "query": {"metrics": ["fraud_loss"], "dimensions": ["dealers.region"]}}, {**WORDS, "paragraphs": ["Loss: {fact:q1_total.fraud_loss}."]})
     assert evaluate([q()], "small", 1, ctx)["correct"] == 0
 
 
@@ -168,7 +168,7 @@ def test_three_rejected_drafts_end_in_a_code_written_section(ctx, fake_llm):
     assert len(notes) == 3 and all("raw_number" in " ".join(n) for n in notes)
     # And its text, so a person can check each rejection by hand.
     texts = result["answers"][0]["texts"]
-    assert len(texts) == 3 and all(t.endswith("]. There were 5 orders.") for t in texts)
+    assert len(texts) == 3 and all(t == "There were 5 orders." for t in texts)
 
 
 def test_each_answer_records_who_routed_it(ctx, fake_llm):

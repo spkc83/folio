@@ -51,7 +51,7 @@ def test_model_prompt_lists_claims_but_no_raw_rows(ctx, fake_llm):
 
 
 def test_month_grain_gives_a_line(ctx, fake_llm):
-    fake_llm.push(routed(query={"metrics": ["fraud_loss"], "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push(routed(query={"metrics": ["fraud_loss"], "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["In short, it is {fact:q1_total.fraud_loss}."]})
     report = ctx.reports.get(answer("Trend?", None, ctx).report_id)
     lines = [b for b in report.spec.sections[0].blocks if isinstance(b, Line)]
     assert lines and lines[0].title == "Fraud loss by month"
@@ -73,7 +73,7 @@ def test_no_rows_message_names_labels(ctx, fake_llm):
 
 def test_report_links_members_and_time_field(ctx, fake_llm):
     fake_llm.push(routed(query={"metrics": ["fraud_loss"], "dimensions": ["dealers.region"],
-                                "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["ok"]})
+                                "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["In short, it is {fact:q1_total.fraud_loss}."]})
     rid = answer("Trend by region?", None, ctx).report_id
     uses = {e.to_id for e in ctx.store.graph.slice().edges(kind="uses", from_id=f"report:{rid}")}
     assert uses == {"fraud_loss", "dealers.region", "orders.order_created_date"}
@@ -164,7 +164,7 @@ def test_injection_in_values_stays_data(ctx, fake_llm, monkeypatch):
     report = ctx.reports.get(r.report_id)
     assert "<data>" in fake_llm.prompts[1]
     prose = [b.text for s in report.spec.sections for b in s.blocks if isinstance(b, Prose)]
-    assert not any(re.search(r"\d", re.sub(r"\{(?:fact|claim):[^}]+\}", "", t)) for t in prose)
+    assert not any(re.search(r"\d", re.sub(r"\{(?:fact|claim|cite):[^}]+\}", "", t)) for t in prose)
 
 
 def test_follow_up_adds_a_section_to_the_report(ctx, fake_llm):
@@ -201,7 +201,7 @@ def test_explore_refuses_writes(ctx, fake_llm):
 def test_cost_is_reported(ctx, fake_llm):
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), WORDS)
     r = answer("Where?", None, ctx)
-    assert r.cost.calls == 2 and r.cost.input_tokens == 200
+    assert r.cost.calls == 3 and r.cost.input_tokens == 300  # route, write, check
 
 
 def test_a_model_that_copies_values_still_gets_a_traced_report(ctx, fake_llm):
@@ -209,9 +209,8 @@ def test_a_model_that_copies_values_still_gets_a_traced_report(ctx, fake_llm):
     r = answer("How many orders?", None, ctx)
     report = ctx.reports.get(r.report_id)
     prose = [b.text for s in report.spec.sections for b in s.blocks if isinstance(b, Prose)]
-    # The value claim is covered by its fact token; the second claim (the trend) is added.
     assert r.kind == "report" and prose == [
-        "{claim:q1.trend.order_count.all.half}. There were {fact:q1.order_count} orders."]
+        "There were {fact:q1.order_count} orders{cite:q1.value.order_count}."]
 
 
 def test_section_carries_periods(ctx, fake_llm):
@@ -234,7 +233,7 @@ def test_section_carries_periods(ctx, fake_llm):
 
 
 def test_month_query_reads_its_own_spark(ctx, fake_llm):
-    fake_llm.push(routed(query={"metrics": ["fraud_loss"], "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push(routed(query={"metrics": ["fraud_loss"], "time": {"grain": "month"}}), {**WORDS, "paragraphs": ["In short, it is {fact:q1_total.fraud_loss}."]})
     report = ctx.reports.get(answer("Trend?", None, ctx).report_id)
     assert "q1_months" not in report.queries and "q1_prev_members" not in report.queries
     total = next(b for b in report.spec.sections[0].blocks if isinstance(b, Tile))
@@ -244,7 +243,7 @@ def test_month_query_reads_its_own_spark(ctx, fake_llm):
 def test_five_or_six_members_over_months_give_small_multiples(ctx, fake_llm):
     from living_reports.spec.models import SmallMultiples
     by_type = {"metrics": ["order_count"], "dimensions": ["orders.sales_channel"], "time": {"grain": "month"}}
-    fake_llm.push(routed(query=by_type), {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push(routed(query=by_type), {**WORDS, "paragraphs": ["In short, it is {fact:q1_total.order_count}."]})
     report = ctx.reports.get(answer("Trend by channel?", None, ctx).report_id)
     # The fixture has four channels, so the line stays.
     assert any(isinstance(b, Line) for b in report.spec.sections[0].blocks)
@@ -265,10 +264,9 @@ def test_report_has_a_cube(ctx, fake_llm):
     assert report.cube is not None and report.cube.dimensions == ["orders.sales_channel", "month"]
 
 
-
 def test_month_and_channel_spark_reads_the_monthly_series(ctx, fake_llm):
     query = {"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"], "time": {"grain": "month"}}
-    fake_llm.push(routed(query=query), {**WORDS, "paragraphs": ["ok"]})
+    fake_llm.push(routed(query=query), {**WORDS, "paragraphs": ["In short, it is {fact:q1_total.fraud_loss}."]})
     report = ctx.reports.get(answer("Trend by channel?", None, ctx).report_id)
     total = next(b for b in report.spec.sections[0].blocks if isinstance(b, Tile))
     assert total.spark_ref == "q1_months"
@@ -416,7 +414,7 @@ def test_a_failed_rubric_item_goes_back_to_the_writer(ctx, fake_llm, judge_serve
 
 
 def test_three_rubric_failures_give_the_code_only_text(ctx, fake_llm, judge_server):
-    judge_server.fail = [{"r1"}, {"r1"}, {"r1"}]
+    judge_server.fail = [{"r2"}, {"r2"}, {"r2"}]
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), STORY, STORY, STORY)
     r = answer("Where?", None, ctx)
     assert r.kind == "report" and ctx.reports.get(r.report_id).spec.sections[0].narration == "code"
@@ -426,9 +424,8 @@ def test_the_judge_reads_the_brief_and_the_rendered_claims(ctx, fake_llm, judge_
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), CITED)
     assert answer("Where?", None, ctx).kind == "report"
     (state,) = judge_server.states
-    # Code prepends the first claim (the leader), then the draft follows.
-    assert state["text"].startswith("[App had the highest fraud loss of the 4 sales channels") and "In short, [Total fraud loss across all sales channels was $" in state["text"]
-    assert "Claims (each one is checked against the data):" in state["brief"]
+    assert "In short, [Total fraud loss across all sales channels was $" in state["text"]
+    assert "Findings (each one is checked against the data), most important first:" in state["brief"]
     assert state["question"] == "Where?"
 
 
@@ -439,10 +436,10 @@ def test_the_judge_sees_only_text_that_passed_the_code_checks(ctx, fake_llm, jud
 
 
 def test_a_claim_word_outside_a_token_is_sent_back(ctx, fake_llm):
-    vague = {**WORDS, "paragraphs": ["Loss was consistently increasing: {claim:q1.value.fraud_loss}."]}
+    vague = {**WORDS, "paragraphs": ["Loss is high because of stolen cards: {claim:q1.value.fraud_loss}."]}
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), vague, CITED)
     report = ctx.reports.get(answer("Where?", None, ctx).report_id)
-    assert "claim_word" in fake_llm.prompts[2] and '"consistently"' in fake_llm.prompts[2]
+    assert "claim_word" in fake_llm.prompts[2] and '"because"' in fake_llm.prompts[2]
     assert [b.text for b in report.spec.sections[0].blocks if isinstance(b, Prose)] == [
         "{claim:q1.extreme.max.fraud_loss}. " + CITED["paragraphs"][0]]
 
@@ -466,9 +463,9 @@ def test_a_copied_claim_becomes_its_token(ctx, fake_llm):
     fake_llm.push(routed(query={"metrics": ["order_count"]}), {**WORDS, "paragraphs": [f"So: {copied}."]})
     # The claim of the second section has its own id; a copy of the first section's claim still resolves.
     report = ctx.reports.get(answer("And orders?", rid, ctx).report_id)
-    # The second section's first two claims are prepended (coverage); the copy became its token.
+    # The second section's first claim is prepended (coverage); the copy became its token.
     assert report.spec.sections[1].blocks[0].text == (
-        "{claim:q2.value.order_count}. {claim:q2.trend.order_count.all.half}. So: {claim:q1.value.fraud_loss}.")
+        "{claim:q2.value.order_count}. So: {claim:q1.value.fraud_loss}.")
 
 
 def test_claims_and_derived_facts_are_saved_with_the_report(ctx, fake_llm):
@@ -514,16 +511,14 @@ def test_tiles_name_the_segment_period_and_top_member(ctx, fake_llm):
 
 
 def test_the_claims_about_a_named_member_lead_the_text(ctx, fake_llm):
-    """Coverage by code: the two most salient claims, here both about the named member."""
+    """Coverage by code: the most salient claim, here about the named member."""
     by_region = {"metrics": ["fraud_loss"], "dimensions": ["dealers.region"]}
     fake_llm.push(routed(query=by_region), CITED)
     report = ctx.reports.get(answer("How is the West doing?", None, ctx).report_id)
     first = next(iter(report.spec.claims.values()))
     assert first.segment.get("dealers.region") == "West" and first.id != "q1.value.fraud_loss"
     prose = [b.text for b in report.spec.sections[0].blocks if isinstance(b, Prose)]
-    second = list(report.spec.claims.values())[1]
-    assert second.segment.get("dealers.region") == "West"
-    assert prose == [f"{{claim:{first.id}}}. {{claim:{second.id}}}. In short, {{claim:q1.value.fraud_loss}}."]
+    assert prose == [f"{{claim:{first.id}}}. In short, {{claim:q1.value.fraud_loss}}."]
 
 
 def test_the_kicker_shows_the_inclusive_months(ctx, fake_llm):
@@ -557,7 +552,7 @@ def test_a_paraphrase_with_a_changed_number_stays_and_fails(ctx):
 def test_a_raw_number_repair_note_says_what_was_raw(ctx, fake_llm):
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), {**WORDS, "paragraphs": ["Loss rose 38%."]}, WORDS)
     answer("Where?", None, ctx)
-    assert "raw_number at sections.s1.blocks.0 (Use a fact token)" in fake_llm.prompts[2]
+    assert "raw_number: Use a fact token" in fake_llm.prompts[2]
 
 
 def test_code_text_for_a_named_segment_includes_the_breakdown_leader(ctx, fake_llm):
@@ -576,14 +571,14 @@ def test_a_raw_number_repair_note_names_the_token_to_write(ctx, fake_llm):
     answer("Where?", None, ctx)
     first, second = fake_llm.prompts[1], fake_llm.prompts[2]
     assert first != second
-    assert "Do not copy a claim's words. Write its token instead: {claim:q1.value.fraud_loss}" in second
+    assert "Write each number as its value token: {fact:q1_total.fraud_loss} ($" in second
 
 
 def test_with_no_near_claim_the_note_lists_the_candidates(ctx, fake_llm):
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), {**WORDS, "paragraphs": ["Zebras number 7."]}, CITED)
     answer("Where?", None, ctx)
-    note = fake_llm.prompts[2].split("Do not copy a claim's words.")[1]
-    assert note.count("{claim:") >= 3
+    note = fake_llm.prompts[2].split("Write each number as its value token:")[1]
+    assert note.count("{fact:") >= 3
 
 
 def test_a_basis_written_as_tokens_and_a_null_string_action_are_normalized(ctx, fake_llm):
@@ -603,32 +598,12 @@ def test_an_empty_action_string_means_no_action(ctx, fake_llm, empty):
     assert not [b for b in report.spec.sections[0].blocks if isinstance(b, Action)]
 
 
-def test_the_writer_prompt_says_a_token_becomes_the_whole_sentence(ctx, fake_llm):
-    # Cloud models wrote "The South was the largest region {claim:...}": the claim's own words
-    # outside its token. The prompt must say that code writes the whole sentence.
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), CITED)
-    answer("Where?", None, ctx)
-    prompt = fake_llm.prompts[1]
-    assert "full sentence" in prompt and "Do not repeat" in prompt
-    assert "worse" in prompt and "below the target" in prompt
-    assert "bare ids" in prompt
-
-
 def test_connecting_words_alone_need_no_r1(ctx, fake_llm, judge_server):
     # "In short," cannot state a fact. A 4B judge said it did, so code decides R1 here.
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), CITED)
     assert answer("Where?", None, ctx).kind == "report"
     (asked,) = judge_server.questions
     assert "r1" not in asked and "r2" in asked
-
-
-def test_r1_reads_only_the_free_words_with_each_claim_masked(ctx, fake_llm, judge_server):
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), STORY)
-    assert answer("Where?", None, ctx).kind == "report"
-    (asked,) = judge_server.questions
-    (state,) = judge_server.states
-    assert "r1" in asked
-    assert state["free_text"] == "[cited claim]. The channels tell a clear story here: [cited claim]."
 
 
 def test_a_bare_claim_id_in_braces_becomes_its_token(ctx, fake_llm):
@@ -640,62 +615,31 @@ def test_a_bare_claim_id_in_braces_becomes_its_token(ctx, fake_llm):
     assert report.spec.sections[0].narration == "model"
 
 
-def test_the_writer_prompt_shows_no_fixed_connecting_phrase(ctx, fake_llm):
-    # Cloud models copied the one example opening, "In short,", into every sentence.
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), CITED)
-    answer("Where?", None, ctx)
-    prompt = fake_llm.prompts[1]
-    assert "In short" not in prompt
-    assert "Start each sentence in a different way" in prompt and "at most 5 claims" in prompt
-    # A model with no example of a token wrote the facts in words: the prompt shows a sentence
-    # with value tokens and word tokens.
-    assert "{word:q1.extreme.max.return_rate} return rate at {fact:q1.return_rate.North}" in prompt
-
-
-def test_a_repeated_sentence_opening_is_sent_back(ctx, fake_llm):
-    twice = {**WORDS, "paragraphs": ["In short, {claim:q1.value.fraud_loss}. "
-                                     "In short, {claim:q1.extreme.max.fraud_loss}."]}
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), twice, CITED)
-    answer("Where?", None, ctx)
-    assert "repeated_opening" in fake_llm.prompts[2] and '"in short"' in fake_llm.prompts[2]
-    assert ctx.drafts == ["code_check", "passed"]
-
-
-def test_a_text_that_cites_too_many_claims_is_sent_back(ctx, fake_llm):
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), WORDS)
-    ids = list(ctx.reports.get(answer("Where?", None, ctx).report_id).spec.claims)
-    assert len(ids) >= 6
-    many = {**WORDS, "paragraphs": [" ".join(f"{{claim:{i}}}." for i in ids[:6])]}
-    fake_llm.push(routed(query=LOSS_BY_CHANNEL), many, CITED)
-    answer("Where?", None, ctx)
-    assert "too_many_claims" in fake_llm.prompts[4] and "at most 5" in fake_llm.prompts[4]
-
-
-def test_the_judge_asks_only_the_four_reliable_items(ctx, fake_llm, judge_server):
+def test_the_judge_asks_only_the_reliable_items(ctx, fake_llm, judge_server):
     # Two more items were tested and removed. "Does the text cite claims that do not help?"
     # rejected "[Order value was $929.8M]" for "What is the total order value?". "Does the
     # first sentence answer the question?" repeated R2 when right, and rejected a missed
     # target that code put first on purpose.
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), STORY)
     answer("Where?", None, ctx)
-    assert judge_server.questions[0] == {"r1", "r2", "r3"}
+    assert judge_server.questions[0] == {"r2", "r3"}
 
 
-def test_the_first_two_claims_are_prepended_when_the_draft_leaves_them_out(ctx, fake_llm):
-    """Coverage by code: the two most salient claims are always in the text (the insight eval:
+def test_the_first_claim_is_prepended_when_the_draft_leaves_it_out(ctx, fake_llm):
+    """Coverage by code: the most salient claim is always in the text (the insight eval:
     a writer cited a target miss and left out "had the highest absence rate")."""
     by_region = {"metrics": ["fraud_loss"], "dimensions": ["dealers.region"]}
     fake_llm.push(routed(query=by_region), CITED)
     ids = list(ctx.reports.get(answer("Where is the loss?", None, ctx).report_id).spec.claims)
-    first, second, third = ids[:3]
+    first, _, third = ids[:3]
     fake_llm.push(routed(query=by_region), {**WORDS, "paragraphs": [f"In short, {{claim:{third}}}."]})
     report = ctx.reports.get(answer("Where is the loss?", None, ctx).report_id)
     prose = [b.text for b in report.spec.sections[0].blocks if isinstance(b, Prose)]
-    assert prose == [f"{{claim:{first}}}. {{claim:{second}}}. In short, {{claim:{third}}}."]
+    assert prose == [f"{{claim:{first}}}. In short, {{claim:{third}}}."]
 
 
 def test_the_writer_is_told_which_claims_are_required(ctx, fake_llm):
     fake_llm.push(routed(query=LOSS_BY_CHANNEL), CITED)
     report = ctx.reports.get(answer("Where?", None, ctx).report_id)
-    first, second = list(report.spec.claims)[:2]
-    assert f"Cite these claims, with a word token or a claim token: {first}, {second}." in fake_llm.prompts[1]
+    first = next(iter(report.spec.claims))
+    assert f"The text must state this finding: {first}." in fake_llm.prompts[1]
