@@ -381,8 +381,10 @@ def rewrite_section(
     written = write_checked(prompt_for, _Rewrite, ctx, check, checker.draft_note)
     if written is None and (left := checker.trimmed()) is not None:
         problems, candidate = publish(story_text(left[0]))
-        candidate.spec = with_review(candidate.spec, section.id, checker.review(False))
-        written = None if problems else (None, candidate)
+        texts = [b.text for b in candidate.spec.sections[index].blocks if isinstance(b, Prose)]
+        notes = None if problems else rubric_problems(brief, texts, None, claims, facts, section.intent, ctx.turn_id)
+        candidate.spec = with_review(candidate.spec, section.id, checker.review(notes is not None))
+        written = None if problems or notes else (None, candidate)
     if written is None:
         return None
     _, candidate = written

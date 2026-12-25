@@ -24,7 +24,9 @@ from living_reports.spec.models import Claim
 from living_reports.spec.validate import (
     ANY_CLAIM,
     CITE,
+    CLAIM,
     TOKEN,
+    WORD,
     check_aggregates,
     check_text,
     check_words,
@@ -152,6 +154,8 @@ def code_problems(sentence: Sentence, facts: dict[str, Fact], claims: dict[str, 
               *check_words(text, "", action=True)]
     problems = [f"{i.code}: {i.message}" for i in issues]
     problems += [f"wrong_wording: {p}" for p in wording_problems(text, facts)]
+    if WORD.search(text):
+        problems.append("word_token: Write the word itself, not a {word:...} token.")
     if not sentence.claims and not ANY_CLAIM.search(text) and not TOKEN.search(text):
         problems.append("no_finding: The sentence cites no finding. Say what a finding shows, or remove it.")
     if (n := len(re.findall(r"[\w']+", TOKEN.sub(" X ", ANY_CLAIM.sub(" X ", text))))) > MAX_WORDS:
@@ -210,22 +214,32 @@ class _Checks(BaseModel):
     checks: list[_Check]
 
 
-def labeled(text: str, facts: dict[str, Fact]) -> str:
-    """The sentence with each value written out and named: "36.91% [Gross margin · Home]"."""
+def spoken(sentence: Sentence, claims: dict[str, Claim]) -> Sentence:
+    """The sentence with each word token written out, so that the checks read what a reader sees.
+
+    The words are the writer's own now. Only a copied text of an older report has word tokens."""
+    ids = [i for i in WORD.findall(sentence.text) if i in claims and claims[i].word]
+    text = WORD.sub(lambda m: claims[m[1]].word if m[1] in ids else m[0], sentence.text)
+    return sentence.model_copy(update={"text": text, "claims": list(dict.fromkeys([*sentence.claims, *ids]))})
+
+
+def labeled(text: str, facts: dict[str, Fact], claims: dict[str, Claim] | None = None) -> str:
+    """The sentence as a reader sees it, with each value named: "36.91% [Gross margin · Home]"."""
     def value(m: re.Match) -> str:
         f = facts.get(m.group(1))
         return f"{f.formatted} [{f.label}]" if f else "unknown"
-    return TOKEN.sub(value, ANY_CLAIM.sub("", text))
+    whole = CLAIM.sub(lambda m: claims[m[1]].text if claims and m[1] in claims else "", text)
+    return TOKEN.sub(value, ANY_CLAIM.sub("", whole))
 
 
 def verify(sentences: list[Sentence], brief: str, heading: str, facts: dict[str, Fact],
-           turn_id: str) -> list[str | None]:
+           turn_id: str, claims: dict[str, Claim] | None = None) -> list[str | None]:
     """For each sentence, ``None`` when the model says that the findings support it, or the problem.
 
     A sentence that the model gives no answer for is not supported: silence is not a check."""
     if not sentences:
         return []
-    listed = "\n".join(f"{n}. {labeled(s.text, facts)}" for n, s in enumerate(sentences, start=1))
+    listed = "\n".join(f"{n}. {labeled(s.text, facts, claims)}" for n, s in enumerate(sentences, start=1))
     prompt = _VERIFY.format(heading=escape_data(heading), brief=brief, sentences=escape_data(listed))
     try:
         checks = {c.n: c for c in call_json(prompt, _Checks, "verify", turn_id).checks}

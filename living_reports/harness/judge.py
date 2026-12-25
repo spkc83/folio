@@ -94,7 +94,7 @@ CONNECTORS = frozenset(
 
 def only_connectors(free_text: str) -> bool:
     words = re.sub(r"\[(?:cited claim|cited word|value)\]", " ", free_text.lower())
-    return all(w in CONNECTORS for w in re.findall(r"[a-z]+", words))
+    return all(w in CONNECTORS for w in re.findall(r"[^\W\d_]+", words))
 
 
 def rubric(brief: str, text: str, question: str, has_action: bool,

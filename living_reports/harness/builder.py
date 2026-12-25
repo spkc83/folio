@@ -53,6 +53,7 @@ from living_reports.harness.story import (
     code_problems,
     normalize,
     split_sentences,
+    spoken,
     story_text,
     verify,
 )
@@ -720,7 +721,9 @@ def write_checked(prompt_for, schema, ctx: AskContext, check, draft_note=lambda:
         if not problems:
             return words, result
         ctx.draft_notes.append(list(problems))
-        repair = "\nYour last answer was rejected: " + "; ".join(problems) + draft_note()
+        # The problems quote the draft and the checking model, so they are data too.
+        repair = ("\nYour last answer was rejected: <data>\n" + escape_data("; ".join(problems))
+                  + "\n</data>\nCorrect each problem." + draft_note())
     return None
 
 
@@ -747,7 +750,8 @@ class StoryCheck:
         out = []
         for p in paragraphs:
             made = [normalize(s.model_copy(update={"text": tokenize_claims(s.text, self.claims, self.facts)}),
-                              self.claims, self.facts) for s in p if s.text.strip()]
+                              self.claims, self.facts)
+                    for s in (spoken(s, self.claims) for s in p) if s.text.strip()]
             if made := [part for s in made for part in split_sentences(s, self.claims)]:
                 out.append(made)
         return out
@@ -765,12 +769,12 @@ class StoryCheck:
                 zip(["", *(s.text for s in sentences)], sentences)}
         if any(s.text not in bad and keys[s.text] not in self.verdicts for s in free):
             for s, problem in zip(sentences, verify(sentences, self.brief, self.heading, self.facts,
-                                                    self.ctx.turn_id)):
+                                                    self.ctx.turn_id, self.claims)):
                 self.verdicts.setdefault(keys[s.text], problem)
         self.model_read = bool(free)
         for s in free:
             if s.text not in bad and (problem := self.verdicts[keys[s.text]]) is not None:
-                bad[s.text] = [f"not_supported: {problem}"]
+                bad[s.text] = [f"not_supported: {escape_data(problem)[:MAX_PROBLEM]}"]
         self.last = (story, bad)
         share = len(bad) / len(sentences)
         if self.best is None or share < self.best[0]:
@@ -784,8 +788,8 @@ class StoryCheck:
         if not bad:
             return ""
         lines = [("REJECTED " if s.text in bad else "") + escape_data(s.text) for p in story for s in p]
-        return ("\nYour last draft, one sentence on each line:\n" + "\n".join(lines)
-                + "\nWrite the whole section again. Keep the sentences that were not rejected. Correct each "
+        return ("\nYour last draft, one sentence on each line:\n<data>\n" + "\n".join(lines)
+                + "\n</data>\nWrite the whole section again. Keep the sentences that were not rejected. Correct each "
                 "rejected sentence so that the findings support it, or leave it out.")
 
     def trimmed(self) -> tuple[list[list[Sentence]], Any] | None:
@@ -813,6 +817,7 @@ class StoryCheck:
 
 
 MAX_TRIMMED = 0.5  # the largest share of a draft that code may remove at first
+MAX_PROBLEM = 400  # the characters of a model's problem text that go back to the writer
 MAX_CUTS = 3  # the times that code reads and cuts what is left of a draft
 
 
@@ -942,8 +947,11 @@ def _narrate(
     problems, spec = publish(words, story)
     if problems:
         return None
+    notes = rubric_problems(checker.brief, story_text(story), words.action, claims, known, question, ctx.turn_id)
+    if notes:
+        return None  # a cut can remove the answer, or the support of the recommendation
     ctx.drafts.append("trimmed")
-    return words, with_review(spec, spec.sections[-1 if not lead else 0].id, checker.review(False))
+    return words, with_review(spec, spec.sections[-1 if not lead else 0].id, checker.review(notes is not None))
 
 
 def required_claims(data: SectionData) -> str:
