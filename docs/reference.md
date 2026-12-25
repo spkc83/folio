@@ -191,6 +191,18 @@ The writer of the lead section sees the claims of the other sections with their 
 
 The progress panel shows all loop steps in the stage "Get the numbers". The control rail shows the rung "agent loop". With the loop on, the answer cache key includes `agent-3`.
 
+### Prompt cache
+
+Some hosted models keep the start of a prompt for a time, and they read it again at a lower price. To write it costs more than plain input. Example: for `gpt-6-luna`, one million tokens cost $0.10 plain, $0.125 to write, and $0.01 to read.
+
+`LR_PROMPT_CACHE` has three values:
+
+- **`auto`** (default): Folio marks the rules and the data of a section, because a redraft and a second check send them again. Folio writes nothing else to the cache.
+- **`off`:** Folio writes nothing to the cache.
+- **`provider`:** Folio sends no cache setting. The default of OpenAI writes each full prompt of 1,024 tokens or more, also a prompt that is sent only once.
+
+The setting applies to a model that has a `cache_write` price in `living_reports/pricing.yaml`. The OpenAI and Anthropic backends can mark a prompt. For other models, Folio sends a plain prompt. The cost of a turn uses the cache prices.
+
 ## Claims and evidence
 
 Code computes the findings and every number. The model tells the story in its own words. Code and a second model call check each sentence. This is how a section is written:
@@ -217,7 +229,7 @@ Code computes the findings and every number. The model tells the story in its ow
    - It has more than 45 words.
 
    A title and a heading are plain labels: no token and no finding word. The heading must name the values that the section's filters fix, for example "Gross margin by store format for Click & collect in East". If a heading fails, code writes the heading. A recommendation must name the claims that it rests on. It cannot have a digit or a word of cause.
-5. **A model checks each sentence.** A second model call (`LR_VERIFY_MODEL`, by default the writer's model) reads the sentences in order, next to the findings and the table. For each sentence, it answers if the findings support it, and gives the problem if they do not. It reads what each value is, so "Apparel led at 49.54%" fails when 49.54% is the margin of Beauty. A sentence with no answer is not supported. A sentence keeps its answer in the next draft if the sentence before it is the same.
+5. **A model checks each sentence.** A second model call (`LR_VERIFY_MODEL`, by default the writer's model) reads the sentences in order, next to the findings and the table. For each sentence, it answers if the findings support it, and gives the problem if they do not. It reads what each value is, so "Apparel led at 49.54%" fails when 49.54% is the margin of Beauty. A sentence with no answer is not supported. A sentence keeps its answer in the next draft if the sentence before it is the same. In a second check, the sentences that have a verdict are marked "[already checked]", and the model writes only about the other sentences. To check all sentences each time, set `LR_VERIFY_CHANGED_ONLY=false`.
 
    When a decision model is set, it then answers up to three yes-or-no questions about the whole text: does it answer the question, is the most important claim missing, and does the recommendation follow from its claims.
 6. **The loop ends.** The writer gets its last draft back, with each rejected sentence and its problem, and keeps the other sentences. It gets `LR_NARRATE_ATTEMPTS` drafts (default 3). After that, code takes the best draft and removes the sentences that failed. Code checks what is left again, because a sentence such as "Sales followed" can depend on the sentence that was removed. If more than half of the best draft failed, the section fails, and the ladder asks the frontier model, if one is set. If that model also fails, code writes the section from the top claims. The report says "Written by code" and gives the check that the last draft failed. If a removed sentence held a finding that the recommendation rests on, code removes the recommendation too.

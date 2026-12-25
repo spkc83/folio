@@ -13,6 +13,8 @@
 ### Added
 
 - `LR_VERIFY_MODEL` sets the model that checks the sentences. The default is `LR_SMALL_MODEL`.
+- `LR_PROMPT_CACHE`: Folio marks the part of a prompt that it sends again, so that a hosted model reads it at a lower price. The cost of a turn now includes the cache prices.
+- `LR_VERIFY_CHANGED_ONLY`: a second check of a section asks only about the sentences that have no verdict yet.
 
 ## 0.2.0
 

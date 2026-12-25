@@ -64,6 +64,14 @@ class LLMResponse:
     provider: Provider
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cached_tokens: int = 0  # parts of input_tokens: read from, and written to, the prompt cache
+    cache_write_tokens: int = 0
+
+
+def _parts(prompt: str, cuts: list[int]) -> list[str]:
+    """The prompt split at the cuts, with no empty part."""
+    ends = [0, *cuts, len(prompt)]
+    return [prompt[a:b] for a, b in zip(ends, ends[1:]) if b > a]
 
 
 def detect_provider(model: str | None = None) -> Provider | None:
@@ -124,6 +132,7 @@ def generate(
     max_tokens: int = 32000,
     seed: int | None = 42,
     json_schema: dict | None = None,
+    cache_cuts: list[int] | None = None,
 ) -> LLMResponse | None:
     """Run one completion against the resolved provider.
 
@@ -144,6 +153,9 @@ def generate(
       - ``json_schema`` asks for structured output. The OpenAI, Ollama, and
         Google backends send the schema; the Anthropic backend ignores it.
         Callers must still validate the text.
+      - ``cache_cuts`` holds the positions in ``prompt`` whose text before them is sent again:
+        the OpenAI and Anthropic backends mark these for the prompt cache. An empty list:
+        write nothing to the cache. ``None``: the provider's default.
     """
     chosen = provider or detect_provider(model) or first_configured_provider()
     if chosen is None:
@@ -157,6 +169,8 @@ def generate(
         return None
     try:
         extra = {"json_schema": json_schema} if json_schema is not None else {}
+        if cache_cuts is not None and chosen in ("openai", "anthropic"):
+            extra["cache_cuts"] = cache_cuts
         text = backend.generate(
             prompt,
             model=target_model,
@@ -169,12 +183,15 @@ def generate(
         logger.warning("LLM call to %s failed: %s", chosen, e)
         return None
     usage = getattr(backend, "last_usage", None) or (None, None)
+    cache = getattr(backend, "last_cache", None) or (0, 0)
     return LLMResponse(
         text=text or "",
         model=target_model,
         provider=chosen,
         input_tokens=usage[0],
         output_tokens=usage[1],
+        cached_tokens=cache[0],
+        cache_write_tokens=cache[1],
     )
 
 
@@ -224,16 +241,25 @@ class _AnthropicBackend:
         max_tokens: int = 32000,
         seed: int | None = 42,  # noqa: ARG002 — Anthropic has no seed param
         json_schema: dict | None = None,  # noqa: ARG002 — the caller validates
+        cache_cuts: list[int] | None = None,
     ) -> str:
+        content: str | list[dict] = prompt
+        if cache_cuts:
+            content = [{"type": "text", "text": p} for p in _parts(prompt, cache_cuts)]
+            for part in content[:len(cache_cuts)]:
+                part["cache_control"] = {"type": "ephemeral"}
         msg = self._client.messages.create(
             model=model,
             max_tokens=max_tokens,
             temperature=temperature,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": content}],
         )
         usage = getattr(msg, "usage", None)
         if usage is not None:
-            self.last_usage = (usage.input_tokens, usage.output_tokens)
+            # Anthropic counts the cached parts apart from input_tokens.
+            self.last_cache = (getattr(usage, "cache_read_input_tokens", None) or 0,
+                               getattr(usage, "cache_creation_input_tokens", None) or 0)
+            self.last_usage = (usage.input_tokens + sum(self.last_cache), usage.output_tokens)
         parts = []
         for block in msg.content:
             text = getattr(block, "text", None)
@@ -266,8 +292,16 @@ class _OpenAIBackend:
         max_tokens: int = 32000,
         seed: int | None = 42,
         json_schema: dict | None = None,
+        cache_cuts: list[int] | None = None,
     ) -> str:
-        kwargs: dict = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+        content: str | list[dict] = prompt
+        if cache_cuts:
+            content = [{"type": "text", "text": p} for p in _parts(prompt, cache_cuts)]
+            for part in content[:len(cache_cuts)]:
+                part["prompt_cache_breakpoint"] = {"mode": "explicit"}
+        kwargs: dict = {"model": model, "messages": [{"role": "user", "content": content}]}
+        if cache_cuts is not None:
+            kwargs["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
         if model.startswith("gpt-6"):
             # gpt-6 models reject max_tokens and "minimal". With "none" they do not reason, and
             # they take a temperature.
@@ -290,6 +324,9 @@ class _OpenAIBackend:
         usage = getattr(resp, "usage", None)
         if usage is not None:
             self.last_usage = (usage.prompt_tokens, usage.completion_tokens)
+            details = getattr(usage, "prompt_tokens_details", None)
+            self.last_cache = (getattr(details, "cached_tokens", None) or 0,
+                               getattr(details, "cache_write_tokens", None) or 0)
         return (resp.choices[0].message.content or "") if resp.choices else ""
 
 

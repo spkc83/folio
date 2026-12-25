@@ -39,6 +39,7 @@ from living_reports.harness.claims import (
 )
 from living_reports.harness.followups import follow_ups
 from living_reports.harness.llm import (
+    CUT,
     InvalidModelOutput,
     ModelUnavailable,
     TurnCost,
@@ -162,7 +163,7 @@ the two paragraphs make together. With only a few findings, write less: never pa
 {brief}
 Assumptions: {assumptions}
 </data>
-{repair}"""
+""" + CUT + "{repair}"
 
 _EXPLORE = """Write one read-only {dialect} SELECT for the question. Reply with JSON only: {{"sql": str}}
 Use only the tables and columns below. Name each column in the select list; count(*) is fine.
@@ -795,8 +796,10 @@ class StoryCheck:
         self.model_read = any(whole[n].claims or not judge.only_connectors(free_words([whole[n].text])) for n in own)
         if self.model_read:
             if any(keys[n] not in self.verdicts and n - start not in bad for n in own):
+                known = {n for n, k in enumerate(keys) if k in self.verdicts}
+                skip = known if get_settings().verify_changed_only else set()
                 for key, problem in zip(keys, verify(whole, self.brief, self.heading, self.facts,
-                                                     self.ctx.turn_id, self.claims)):
+                                                     self.ctx.turn_id, self.claims, skip)):
                     self.verdicts.setdefault(key, problem)
             # Each verdict that the model gave counts, also on a sentence of connecting words.
             for n in own:

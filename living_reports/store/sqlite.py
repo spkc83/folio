@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE TABLE IF NOT EXISTS llm_usage (
   turn_id TEXT, model TEXT, tier TEXT, input_tokens INTEGER, output_tokens INTEGER,
+  cached_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   created_at TEXT
 );
 """
@@ -93,6 +94,11 @@ class Store:
         columns = [row[1] for row in self.conn.execute("PRAGMA table_info(query_cache)")]
         if columns and "data_time" not in columns:
             self.conn.execute("DROP TABLE query_cache")
+        # The ledger keeps its rows: a call before the cache columns read and wrote no known part.
+        columns = [row[1] for row in self.conn.execute("PRAGMA table_info(llm_usage)")]
+        for name in ("cached_tokens", "cache_write_tokens"):
+            if columns and name not in columns:
+                self.conn.execute(f"ALTER TABLE llm_usage ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def ts(value: datetime | None) -> str | None:

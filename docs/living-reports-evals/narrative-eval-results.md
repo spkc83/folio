@@ -45,3 +45,4 @@ Code writes the supporting sections in both arms by design.
 - The scorer counts cited claims. It does not measure if the free sentences are true or well written.
 - The questions are not held out.
 - Other jobs used the machine during the run, so the times are approximate. The arms ran in turn, but not under an equal load.
+- **The costs are too low in both arms.** Added on 2026-12-24, after the run: the provider wrote each prompt of 1,024 tokens or more to its cache, at 1.25 times the input price, and Folio counted plain input. The input part of the real cost was up to 25% higher. `LR_PROMPT_CACHE` (added later) stops this.

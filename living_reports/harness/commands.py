@@ -34,7 +34,7 @@ from living_reports.harness.builder import (
     write_checked,
 )
 from living_reports.harness.claims import cited_claims, keep_stale_facts, outdated_reviews, recheck
-from living_reports.harness.llm import TurnCost, escape_data
+from living_reports.harness.llm import CUT, TurnCost, escape_data
 from living_reports.harness.selection import Selection, with_selection  # noqa: F401 (re-exported)
 from living_reports.harness.story import Paragraph, story_text
 from living_reports.metrics.runner import Result
@@ -288,7 +288,7 @@ Section: {heading}
 Current paragraphs:
 {paragraphs}
 </data>
-{repair}"""
+""" + CUT + "{repair}"
 
 
 def _with_series(section: Section, report: StoredReport, claims: dict, facts: dict | None = None) -> Section:

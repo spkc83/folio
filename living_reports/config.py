@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     checker_model: str | None = None
     # The model that checks each sentence of a narrative against its findings. Default: the writer's.
     verify_model: str | None = None
+    # A second check of a section asks only about the sentences that have no verdict yet.
+    verify_changed_only: bool = True
+    # The prompt cache of a hosted model whose price has ``cache_write`` (pricing.yaml).
+    # "auto": the part of a prompt that Folio sends again is marked, and nothing else is written.
+    # "off": nothing is written. "provider": Folio sends no cache setting.
+    prompt_cache: Literal["auto", "off", "provider"] = "auto"
     # A decision model (``/v1/systemone``) for choices, and the judge of the narrative.
     # Each step is off when its model is not set. The judge defaults to the decision model.
     decide_model: str | None = None

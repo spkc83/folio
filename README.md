@@ -80,6 +80,8 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | `LR_SMALL_MODEL` | None | Model for routing and narration |
 | `LR_FRONTIER_MODEL` | None | Model for escalation. With no value, the ladder does not escalate. |
 | `LR_VERIFY_MODEL` | `LR_SMALL_MODEL` | Model that checks each sentence of a narrative against the findings |
+| `LR_VERIFY_CHANGED_ONLY` | `true` | A second check of a section asks only about the sentences that have no verdict yet. `false`: each check asks about all sentences. |
+| `LR_PROMPT_CACHE` | `auto` | Prompt cache of a hosted model. `auto`: Folio marks the part of a prompt that it can send again. `off`: nothing is written to the cache. `provider`: Folio sends no cache setting. |
 | `LR_CHECKER_MODEL` | None | Model for the wording challenge. Use a model that differs from the author model. |
 | `LR_DECIDE_MODEL` | None | Decision model for the router checks. See "Routing" in the reference. A name that starts with `gemini/` (for example `gemini/gemini-decision-1`) uses the Gemini Decisions API with `GOOGLE_API_KEY`. |
 | `LR_JUDGE_MODEL` | `LR_DECIDE_MODEL` | Decision model that judges the narration of each section |

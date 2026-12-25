@@ -510,3 +510,38 @@ def test_a_cut_takes_the_recommendation_that_lost_its_support(ctx, fake_llm, bas
     section = _first_section(ctx)
     assert ctx.drafts[-1] == "trimmed"
     assert bool([b for b in section.blocks if b.type == "action"]) is kept
+
+
+def _checked(prompt):
+    return prompt.rsplit("Sentences to check:\n", 1)[1].split("\n</data>")[0].splitlines()
+
+
+def test_a_second_check_asks_only_about_the_new_sentences(ctx, fake_llm):
+    fake_llm.unsupported = {"overtake": "No forecast."}
+    fake_llm.push(routed(), draft(LED, WRONG), draft(LED, FIXED))
+    _first_section(ctx)
+    first, second = map(_checked, fake_llm.checks)
+    assert not any("[already checked]" in line for line in first)
+    assert second[0].startswith("1. [already checked] App led") and second[1].startswith("2. The other channels")
+    assert "Write no entry for a sentence marked [already checked]" in fake_llm.checks[1]
+
+
+def test_the_check_of_all_sentences_can_be_kept(ctx, fake_llm, monkeypatch):
+    monkeypatch.setenv("LR_VERIFY_CHANGED_ONLY", "false")
+    fake_llm.unsupported = {"overtake": "No forecast."}
+    fake_llm.push(routed(), draft(LED, WRONG), draft(LED, FIXED))
+    _first_section(ctx)
+    assert "[already checked]" not in fake_llm.checks[1]
+
+
+def test_the_repeated_part_of_a_section_prompt_is_the_same(ctx, fake_llm, monkeypatch):
+    """The cache needs the same start: a redraft and a second check change only the text after the cut."""
+    from living_reports.harness import llm
+    seen = []
+    real = llm._cuts
+    monkeypatch.setattr(llm, "_cuts", lambda p: seen.append(p) or real(p))
+    fake_llm.unsupported = {"overtake": "No forecast."}
+    fake_llm.push(routed(), draft(LED, WRONG), draft(LED, FIXED))
+    _first_section(ctx)
+    starts = [p.split(llm.CUT)[0] for p in seen if llm.CUT in p]
+    assert len(starts) == 4 and len(set(starts)) == 2  # two drafts and two checks

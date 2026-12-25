@@ -13,6 +13,8 @@ from living_reports.store import get_store
 
 Tier = Literal["small", "frontier", "checker", "verify"]
 Model = TypeVar("Model", bound=BaseModel)
+# In a prompt: the text before it is sent again in a later call, so the provider can cache it.
+CUT = "\x1e"
 
 _PRICES = Path(__file__).parent.parent / "pricing.yaml"
 
@@ -44,19 +46,23 @@ def model_for(tier: Tier) -> str | None:
     }[tier]
 
 
-def record_usage(turn_id: str, model: str, tier: str, in_tokens, out_tokens) -> None:
-    """One model call in the usage ledger. ``tier`` is the tier or the role of the call."""
+def record_usage(turn_id: str, model: str, tier: str, in_tokens, out_tokens,
+                 cached: int = 0, cache_write: int = 0) -> None:
+    """One model call in the usage ledger. ``tier`` is the tier or the role of the call.
+
+    ``cached`` and ``cache_write`` are parts of ``in_tokens``: read from and written to the
+    prompt cache of the provider, each at its own price."""
     store = get_store()
     store.execute(
-        "INSERT INTO llm_usage (turn_id, model, tier, input_tokens, output_tokens, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        [turn_id, model, tier, in_tokens, out_tokens, store.ts(store.now())],
+        "INSERT INTO llm_usage (turn_id, model, tier, input_tokens, output_tokens, cached_tokens, "
+        "cache_write_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [turn_id, model, tier, in_tokens, out_tokens, cached, cache_write, store.ts(store.now())],
     )
 
 
 def escape_data(text: str) -> str:
     """Stop a value from closing the fence around it in a prompt."""
-    return text.replace("<", "\u2039")
+    return text.replace("<", "\u2039").replace(CUT, " ")
 
 
 def _extract_json(text: str) -> str:
@@ -109,6 +115,24 @@ def bound_schema(schema: dict, max_items: int = MAX_ITEMS, max_length: int = MAX
     return node
 
 
+def _cuts(prompt: str) -> tuple[str, list[int]]:
+    """The prompt without its cut marks, and the position of each one."""
+    parts = prompt.split(CUT)
+    return "".join(parts), [sum(map(len, parts[:n])) for n in range(1, len(parts))]
+
+
+def _cache_args(model: str | None, cuts: list[int]) -> dict:
+    """The cache argument of one call. A model with no cache price gets none.
+
+    An empty list is not the same as none: it tells the provider to write nothing. By default
+    the provider writes each whole prompt, and a text that is never sent again costs more."""
+    mode = get_settings().prompt_cache
+    price = _price(model or "", _prices())
+    if mode == "provider" or not price or "cache_write" not in price:
+        return {}
+    return {"cache_cuts": cuts if mode == "auto" else []}
+
+
 def call_json(
     prompt: str,
     schema: type[Model],
@@ -122,16 +146,19 @@ def call_json(
 
     The provider gets a JSON schema for constrained decoding. Validation still runs,
     because some providers ignore the schema."""
+    prompt, cuts = _cuts(prompt)
     current = prompt
     problem = ""
+    cache = _cache_args(model_for(tier), cuts)
     wire_schema = bound_schema(json_schema or inline_refs(schema.model_json_schema()))
     for _ in range(max_repairs + 1):
         response = _generate(
-            current, model=model_for(tier), json_schema=wire_schema, max_tokens=max_tokens
+            current, model=model_for(tier), json_schema=wire_schema, max_tokens=max_tokens, **cache
         )
         if response is None:
             raise ModelUnavailable("No language model is available.")
-        record_usage(turn_id, response.model, tier, response.input_tokens, response.output_tokens)
+        record_usage(turn_id, response.model, tier, response.input_tokens, response.output_tokens,
+                     response.cached_tokens, response.cache_write_tokens)
         try:
             return schema.model_validate_json(_extract_json(response.text))
         except ValidationError as error:
@@ -143,6 +170,10 @@ def call_json(
     raise InvalidModelOutput(problem)
 
 
+def _prices() -> dict:
+    return yaml.safe_load(_PRICES.read_text())["models"]
+
+
 def _price(model: str, prices: dict) -> dict | None:
     if model in prices:
         return prices[model]
@@ -151,17 +182,19 @@ def _price(model: str, prices: dict) -> dict | None:
 
 def turn_cost(turn_id: str) -> TurnCost:
     rows = get_store().rows(
-        "SELECT model, input_tokens, output_tokens FROM llm_usage WHERE turn_id = ?",
+        "SELECT model, input_tokens, output_tokens, cached_tokens, cache_write_tokens FROM llm_usage WHERE turn_id = ?",
         [turn_id],
     )
-    prices = yaml.safe_load(_PRICES.read_text())["models"]
+    prices = _prices()
     usd: float | None = 0.0
-    for model, in_tokens, out_tokens in rows:
+    for model, in_tokens, out_tokens, read, written in rows:
         price = _price(model, prices)
         if price is None or in_tokens is None or out_tokens is None:
             usd = None
         elif usd is not None:
-            usd += (in_tokens * price["input"] + out_tokens * price["output"]) / 1_000_000
+            usd += ((in_tokens - read - written) * price["input"] + out_tokens * price["output"]
+                    + read * price.get("cached_input", price["input"])
+                    + written * price.get("cache_write", price["input"])) / 1_000_000
     return TurnCost(
         input_tokens=sum(r[1] or 0 for r in rows),
         output_tokens=sum(r[2] or 0 for r in rows),
