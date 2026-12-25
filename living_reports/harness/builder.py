@@ -57,6 +57,7 @@ from living_reports.harness.story import (
     split_sentences,
     spoken,
     stored_sentences,
+    story_claims,
     story_text,
     verify,
 )
@@ -974,6 +975,9 @@ def _narrate(
     if (left := checker.trimmed()) is None:
         return None
     story, words = left
+    if not set(words.action_basis) <= story_claims(story):
+        # A cut took a finding that the recommendation rests on, and no judge may be set.
+        words = words.model_copy(update={"action": None, "action_basis": []})
     problems, spec = publish(words, story)
     if problems:
         return None

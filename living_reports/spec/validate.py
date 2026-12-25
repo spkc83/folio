@@ -81,6 +81,18 @@ _NUMBER_WORDS = re.compile(
     re.IGNORECASE,
 )
 
+# An amount in small number words. A count of members ("two of the five regions") is not one.
+_SMALL = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
+          r"|seventeen|eighteen|nineteen)")
+_AMOUNT = re.compile(
+    rf"\b{_SMALL}(?:\s+and\s+a\s+half)?[\s-]+(?:percentage[\s-]+)?points?\b"
+    rf"|\b{_SMALL}(?:\s+and\s+a\s+half)?\s+times\s+(?:the|that|those|its|their|as|more|less|higher|lower|larger|bigger|greater|smaller)\b"
+    rf"|\b(?:{_SMALL}|many|several)-?fold\b"
+    rf"|\b(?:a|one|two|three|four)[\s-](?:third|quarter|fifth|tenth)s?\s+of\s+(?!(?:19|20)\d\d)"
+    r"|\b(?:about|around|over|under|almost|nearly|roughly|than|only|just|is|was|were|makes?\s+up|made\s+up)\s+half\s+(?:of|the|its|that|what)\b",
+    re.IGNORECASE,
+)
+
 
 _NUMBER_CHAR = re.compile(r"[\w.,]")
 
@@ -191,6 +203,16 @@ def check_text(
     if _MARKUP.search(bare):
         issues.append(SpecIssue(code="markup", message="Markup is not allowed", path=path))
     return issues
+
+
+def check_amounts(text: str, path: str) -> list[SpecIssue]:
+    """An amount in number words ("three times the margin"): it has no trace, as a digit has none.
+
+    For new text of a model only. A saved report can hold such words, and it must still validate."""
+    found = _AMOUNT.search(_outside(text))
+    return [SpecIssue(code="raw_number", path=path, message=(
+        f'"{found.group(0).strip()}" is an amount in words. Use a fact token, or describe it with no amount.'
+    ))] if found else []
 
 
 def check_words(text: str, path: str, action: bool = False) -> list[SpecIssue]:
@@ -341,6 +363,7 @@ def validate_spec(
                     # The story check read each sentence (harness/story.py). Code still refuses
                     # a cause: no finding can show one.
                     issues += check_words(block.text, where, action=True)
+                    issues += check_amounts(block.text, where)
                     issues += check_word_tokens(block.text, where, claims, section.heading)
                 if isinstance(block, Action):
                     issues += _basis(block, where, claims, guarded)

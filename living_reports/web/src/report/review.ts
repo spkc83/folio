@@ -44,6 +44,9 @@ export function legendText(section: Section): string {
   if (wording === "connectors") return `${CHECKED_MARKS} The other words only connect them, and code checked them too.`;
   if (wording === "code") return CHECKED_MARKS; // the section note already says that code wrote the words
   if (wording === "model") {
+    // An older report has no citation marks: a model read the words between its findings as one text.
+    const cited = section.blocks.some((b) => b.type === "prose" && b.text.includes("{cite:"));
+    if (!cited && !review?.outdated) return `${CHECKED_MARKS} A model read the other words: probable, not proven.`;
     return review?.outdated
       ? `${NUMBERS} A model checked the sentences before the data changed. Not checked since.`
       : `${NUMBERS} A model checked each sentence against its numbered findings: probable, not proven.`;

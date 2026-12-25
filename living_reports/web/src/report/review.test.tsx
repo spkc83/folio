@@ -76,8 +76,18 @@ test("each section's legend says what code checked and how the other words were 
   expect(second).toBe("Underlined numbers and marked findings are checked against the data.");
 });
 
+test("the legend of an older report names no numbered findings", () => {
+  const data = claimsPayload();
+  data.spec.sections[0].review = { wording: "model", omissions: "model" };
+  const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
+  expect(container.querySelector(".legend-line")!.textContent).toBe(
+    "Underlined numbers and marked findings are checked against the data. A model read the other words: probable, not proven.");
+});
+
 test("the legend says which words a second model read, without a warning", () => {
   const data = claimsPayload();
+  const prose = data.spec.sections[0].blocks.find((b) => b.type === "prose");
+  if (prose?.type === "prose") prose.text = prose.text.replaceAll("{claim:", "{cite:");
   data.spec.sections[0].review = { wording: "model", omissions: "model" };
   const { container } = renderWith((d) => <Narrative spec={d.spec} panelFor={() => null} />, data);
   expect(container.querySelector(".legend-line")!.textContent).toBe(

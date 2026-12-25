@@ -28,6 +28,7 @@ from living_reports.spec.validate import (
     TOKEN,
     WORD,
     check_aggregates,
+    check_amounts,
     check_text,
     check_words,
     tokenize_values,
@@ -119,6 +120,11 @@ def stored_sentences(text: str) -> list[Sentence]:
     return [Sentence(text=s, claims=CITE.findall(s)) for s in SENTENCE_END.split(text.strip()) if s]
 
 
+def story_claims(paragraphs: list[list[Sentence]]) -> set[str]:
+    """The ids of the findings that the sentences cite."""
+    return {c for p in paragraphs for s in p for c in (*s.claims, *(i for _, i in ANY_CLAIM.findall(s.text)))}
+
+
 def story_text(paragraphs: list[list[Sentence]]) -> list[str]:
     return [" ".join(with_cites(s) for s in p) for p in paragraphs if p]
 
@@ -157,7 +163,7 @@ def code_problems(sentence: Sentence, facts: dict[str, Fact], claims: dict[str, 
     """What code can prove wrong in one sentence."""
     text = sentence.text
     issues = [*check_text(text, "", facts, claims), *check_aggregates(text, "", facts, aggs),
-              *check_words(text, "", action=True)]
+              *check_words(text, "", action=True), *check_amounts(text, "")]
     problems = [f"{i.code}: {i.message}" for i in issues]
     problems += [f"wrong_wording: {p}" for p in wording_problems(text, facts)]
     if WORD.search(text):

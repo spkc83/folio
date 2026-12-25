@@ -165,7 +165,7 @@ Code computes the findings and each number. The model tells the story in its own
 
 If code writes each finding word ("highest", "below"), the sentences are correct, but they read as a list of facts. Thus the model writes the words, and each sentence gets two checks:
 
-- **Code** rejects what it can define: a digit outside a date or a token, a word of cause, an unknown id, a sentence with no finding, a ratio used as a difference, a wrong aggregate word, and more than 45 words.
+- **Code** rejects what it can define: a digit outside a date or a token, an amount in words ("three times the margin"), a word of cause, an unknown id, a sentence with no finding, a ratio used as a difference, a wrong aggregate word, and more than 45 words.
 - **A model** reads each sentence against the findings, in a call of its own (`harness/story.py`). No answer counts as "not supported".
 
 Only the sentences that fail go back to the writer. After the last draft, code removes the sentences that still fail and checks what is left again. If more than half of the best draft failed, the ladder asks the frontier model, and then code writes the section from its top claims. A title and a heading are plain labels. A recommendation names the claims that it rests on.

@@ -487,3 +487,26 @@ def test_a_regenerated_code_section_is_no_longer_marked_as_code(ctx, fake_llm):
     fake_llm.push({"paragraphs": [[LED, TOTAL]]})
     new = rewrite_section(report, "s1", "regenerate", ctx).spec.sections[0]
     assert (new.narration, new.review.wording) == ("model", "model")
+
+
+@pytest.mark.parametrize("text, amount", [
+    ("Outlet is ten points behind the others.", True), ("Beauty earns three times the margin of Grocery.", True),
+    ("Returns were a third of sales.", True), ("Fraud loss is up fivefold.", True),
+    ("Margin is about half of what it was.", True), ("It sits two percentage points lower.", True),
+    ("Two of the five categories missed.", False), ("It fell three times in the year.", False),
+    ("The first half of 2024 was flat.", False), ("The rise came in a quarter of 2025.", False),
+    ("One channel led the other three.", False), ("At this point the four regions are level.", False)])
+def test_an_amount_in_number_words_is_a_raw_number(text, amount):
+    found = code_problems(Sentence(text=text, claims=["q1.a"]), FACTS, CLAIMS, {})
+    assert any(p.startswith("raw_number") for p in found) is amount
+
+
+@pytest.mark.parametrize("basis, kept", [(VALUE, False), (TOP, True)])
+def test_a_cut_takes_the_recommendation_that_lost_its_support(ctx, fake_llm, basis, kept):
+    """No judge is set: code must see that the cut sentence held the basis."""
+    wrong = {"text": "Web is about to overtake it.", "claims": [VALUE]}
+    fake_llm.unsupported = {"overtake": "No forecast."}
+    fake_llm.push(routed(), *[draft(LED, wrong, action="Review the App channel.", action_basis=[basis])] * 3)
+    section = _first_section(ctx)
+    assert ctx.drafts[-1] == "trimmed"
+    assert bool([b for b in section.blocks if b.type == "action"]) is kept
