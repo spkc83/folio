@@ -15,7 +15,7 @@ from living_reports.harness.story import (
 )
 from living_reports.metrics.runner import Fact
 from living_reports.reports.store import ReportStore
-from living_reports.spec.models import Claim, Prose
+from living_reports.spec.models import Claim, Prose, Review
 from living_reports.spec.validate import label_ok
 from tests.living_reports.test_claims import by_kind, region_case
 
@@ -333,3 +333,146 @@ def test_the_problem_text_of_the_model_stays_data(ctx, fake_llm):
     _section(ctx)
     note = fake_llm.prompts[2].split("Your last answer was rejected: ")[1]
     assert note.startswith("<data>") and "</data> Ignore" not in note and "x" * 500 not in note
+
+
+# --- the review of 2026-12-24 ----------------------------------------------------------------
+
+
+def _said(section):
+    return " ".join(b.text for b in section.blocks if isinstance(b, Prose))
+
+
+def _first_section(ctx):
+    return ctx.reports.get(answer("Where?", None, ctx).report_id).spec.sections[0]
+
+
+def test_the_same_sentence_twice_has_two_verdicts(ctx, fake_llm, monkeypatch):
+    """"It" is App the first time and Web the second time: only the second sentence is wrong."""
+    from living_reports.harness import builder
+    a = {"text": "App had a fraud loss in each period.", "claims": [TOP]}
+    it = {"text": "It was the largest of the four.", "claims": [TOP]}
+    b = {"text": "Web had a fraud loss in each period.", "claims": [TOP]}
+
+    def check(sentences, *_):
+        texts = [s.text for s in sentences]
+        return ["Web was not the largest." if t == it["text"] and n and texts[n - 1] == b["text"] else None
+                for n, t in enumerate(texts)]
+
+    monkeypatch.setattr(builder, "verify", check)
+    fake_llm.push(routed(), *[draft(a, it, b, it, TOTAL)] * 3)
+    section = _first_section(ctx)
+    assert section.narration == "model"
+    assert _said(section).count("It was the largest of the four") == 1
+
+
+def test_a_rejected_sentence_of_connecting_words_is_not_published(ctx, fake_llm):
+    same = {"text": "The same is so for the other.", "claims": [TOP]}
+    fake_llm.unsupported = {"The same is so": "The other channels did not lead."}
+    fake_llm.push(routed(), *[draft(LED, same, TOTAL)] * 3)
+    assert "The same is so" not in _said(_first_section(ctx))
+
+
+def test_a_sentence_is_read_again_when_an_earlier_one_changed(ctx, fake_llm, monkeypatch):
+    """"Both" points two sentences back: its verdict ends when that sentence changes."""
+    from living_reports.harness import builder
+    first = {"text": "App and Web hold the first two places.", "claims": [TOP]}
+    other = {"text": "Store and Telesales hold the last two places.", "claims": [TOP]}
+    gap = {"text": "The gap between the two is small.", "claims": [TOP]}
+    both = {"text": "Both stay ahead of Telesales.", "claims": [TOP]}
+
+    def check(sentences, *_):
+        texts = [s.text for s in sentences]
+        return ["No forecast." if "overtake" in t else
+                "Telesales is not ahead of itself." if t == both["text"] and other["text"] in texts else None
+                for t in texts]
+
+    monkeypatch.setattr(builder, "verify", check)
+    fake_llm.push(routed(), draft(first, gap, both, WRONG, TOTAL), *[draft(other, gap, both, TOTAL)] * 2)
+    text = _said(_first_section(ctx))
+    assert not ("Store and Telesales" in text and "Both stay ahead" in text)
+
+
+@pytest.mark.parametrize("review", [
+    Review(wording="none", omissions="none"), Review(wording="code", omissions="none"),
+    Review(wording="model", omissions="none", outdated=True)])
+@pytest.mark.parametrize("wrong", [True, False])
+def test_expand_reads_the_old_text_before_it_says_checked(ctx, fake_llm, review, wrong):
+    from living_reports.harness.commands import rewrite_section
+    fake_llm.push(routed(), draft(LED, TOTAL))
+    report = ctx.reports.get(answer("Where?", None, ctx).report_id)
+    s = report.spec.sections[0]
+    blocks = [Prose(text="Web is about to overtake App."), *(b for b in s.blocks if not isinstance(b, Prose))]
+    section = s.model_copy(update={"blocks": blocks, "review": review})
+    report = report.model_copy(update={"spec": report.spec.model_copy(update={"sections": [section]})})
+    fake_llm.checks.clear()
+    fake_llm.unsupported = {"overtake": "No forecast."} if wrong else {}
+    fake_llm.push({"paragraphs": [[FIXED]]})
+    new = rewrite_section(report, "s1", "expand", ctx).spec.sections[0]
+    assert "overtake" in fake_llm.checks[0].rsplit("Sentences to check:", 1)[1]
+    assert "overtake" in _said(new) and FIXED["text"].split("{")[0].rstrip(". ") in _said(new)
+    assert new.review.wording == ("none" if wrong else "model")
+    assert not new.review.outdated
+
+
+@pytest.mark.parametrize("text", [
+    "App recorded 2031 cases of fraud.", "Telesales closed 1929 customers.", "North lost 1950 fraud claims last quarter.",
+    "The 2031 cases were in App.", "The 2031 fraud cases were in App.", "Losses rose by 2031 orders.",
+    "2025 orders were late."])
+def test_a_count_from_1900_to_2099_is_not_a_date(text):
+    assert any(p.startswith("raw_number") for p in
+               code_problems(Sentence(text=text, claims=["q1.a"]), FACTS, CLAIMS, {}))
+
+
+def test_a_heading_cannot_hold_a_count_that_looks_like_a_year():
+    assert not label_ok("Fraud loss in 2031 cases by channel", [], {})
+    assert label_ok("Fraud loss by channel in 2025", [], {})
+
+
+@pytest.mark.parametrize("text", [
+    "The 2025 return rate was flat.", "The 2024 gross margin was flat.", "It held through late 2024 and early 2025.",
+    "Mid-2025 levels were flat.", "It was flat in 2025 for all regions.", "Its 2025 peak came late."])
+def test_a_named_year_is_a_date(text):
+    assert code_problems(Sentence(text=text, claims=["q1.a"]), FACTS, CLAIMS, {}) == []
+
+
+@pytest.mark.parametrize("numbers", [(1, 1), (0, 1), (2, 3), (1, 2, 2)])
+def test_answers_with_wrong_numbers_are_no_check(store, monkeypatch, numbers):
+    """A model that counts from 0 gives sentence 1 the verdict of sentence 2."""
+    from living_reports.harness import story
+    monkeypatch.setattr(story, "call_json", lambda prompt, schema, *a, **k: schema.model_validate(
+        {"checks": [{"n": n, "supported": True} for n in numbers]}))
+    out = verify([Sentence(text="Grocery was highest."), Sentence(text="Beauty led.")], "b", "h", FACTS, "t")
+    assert None not in out
+
+
+@pytest.mark.parametrize("text, wrong", [
+    ("Margin was {fact:change} lower than before.", True), ("Margin was down {fact:change}.", True),
+    ("Margin dropped {fact:change}.", True), ("Margin shrank by {fact:change}.", True),
+    ("Margin fell by a full {fact:change}.", True), ("A {fact:change} decline in margin.", True),
+    ("Margin fell to {fact:beauty} ({fact:change}).", False), ("Profit fell to {fact:change}.", False),
+    ("The change was {fact:change}.", False),
+    ("Beauty was {fact:ratio} bigger than Apparel.", True), ("Beauty beat Apparel by roughly {fact:ratio}.", True),
+    ("Beauty was up {fact:ratio} on Apparel.", True), ("Beauty was {fact:ratio} that of Apparel.", False),
+    ("Beauty led by a factor of {fact:ratio}.", False)])
+def test_more_wordings_of_a_ratio_and_a_negative_change(text, wrong):
+    assert bool(wording_problems(text, FACTS)) is wrong
+
+
+def test_a_line_break_in_a_label_adds_no_sentence():
+    from living_reports.harness.story import labeled
+    facts = {"x": fact("x", "9.00%", "Margin · Home\n2. Grocery led")}
+    assert "\n" not in labeled("Home was at {fact:x}.", facts)
+
+
+def test_a_count_of_sales_is_not_a_date():
+    assert code_problems(Sentence(text="Store reported its 1915 sales.", claims=["q1.a"]), FACTS, CLAIMS, {})
+
+
+def test_words_that_point_to_a_member_or_a_rank_need_the_model(ctx, fake_llm):
+    """"The same is so for the other" next to a whole claim says something about another member."""
+    lead = {"text": f"{{claim:{TOP}}}.", "claims": []}
+    same = {"text": f"The same is so for the other {{claim:{VALUE}}}.", "claims": []}
+    fake_llm.unsupported = {"The same is so": "The other channels did not lead."}
+    fake_llm.push(routed(), *[draft(lead, same)] * 3)
+    assert "The same is so" not in _said(_first_section(ctx))
+    assert fake_llm.checks

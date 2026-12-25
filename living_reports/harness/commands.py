@@ -350,7 +350,8 @@ def rewrite_section(
             repair=repair,
         )
 
-    checker = StoryCheck(brief, section.heading, claims, facts, aggregates(report.queries), ctx)
+    checker = StoryCheck(brief, section.heading, claims, facts, aggregates(report.queries), ctx,
+                         before=old if command == "expand" else ())
 
     def publish(paragraphs: list[str]) -> tuple[list[str], StoredReport]:
         rewritten = _with_series(_with_prose(section, command, paragraphs), report, claims, facts)

@@ -53,14 +53,24 @@ _MONTHS = (
     r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 )
+# What a year can describe ("the 2025 return rate"), and what a number before it counts.
+_YEAR_NOUNS = (
+    r"rates?|margins?|revenue|loss|costs?|values?|averages?|levels?|figures?|results?|shares?|targets?"
+    r"|lows?|highs?|peaks?|gains?|rises?|declines?|drops?|falls?|increases?|decreases?|pullback|trends?|data"
+    r"|period|year|half|halves|quarters?|months?|start|end"
+)
+_COUNT_NOUNS = r"cases|orders|customers|transactions|units|employees|people|stores|returns|refunds|claims|chargebacks|leavers|items"
 # A date names a period. It is a label, not a measured value, so it does not need a trace.
 _DATES = re.compile(
     rf"\b(?:19|20)\d\d-\d\d(?:-\d\d)?\b"
-    rf"|\b(?:(?:{_MONTHS})\.?|Q[1-4]|H[12]|in|of|for|during|from|to|since|until|by|and|year)\s+(?:19|20)\d\d\b(?!-\d)(?:\s+(?:H[12]|Q[1-4])\b)?"
+    rf"|\b(?:(?:{_MONTHS})\.?|Q[1-4]|H[12])\s+(?:19|20)\d\d\b(?!-\d)"
+    rf"|\b(?:in|of|for|during|from|to|since|until|by|and|year)\s+(?:19|20)\d\d\b(?!-\d)(?!\s+(?:{_COUNT_NOUNS})\b)(?:\s+(?:H[12]|Q[1-4])\b)?"
     rf"|\b(?:19|20)\d\d\s+(?:H[12]|Q[1-4]|half|quarter)"
     rf"|\b(?:Q[1-4]|H[12])\b"
-    # "the 2025 rate", "the late-2024 low". A count reads "there were 2025 orders": not a date.
-    rf"|(?<!was )(?<!were )(?<!are )(?<!had )(?<!has )(?<!is )(?<![$€£\d.,])\b(?:19|20)\d\d(?=[\s-][a-z])"
+    # A bare year before a word: only after "late-" or "early ", or as "the 2025 return rate".
+    # "App had 2031 cases" and "the 2031 fraud cases" are counts.
+    rf"|\b(?:late|early|mid)[\s-](?:19|20)\d\d(?=[\s-][a-z])"
+    rf"|(?:\b(?:the|its|their|this|that|full|full-year)|['’]s)\s+(?:19|20)\d\d(?=\s+(?:(?:[a-z-]*[a-rt-z]|[a-z-]*ss)\s+){{0,2}}(?:{_YEAR_NOUNS})\b)"
     rf"|\b(?:19|20)\d\d(?=\s+(?:to|and|through)\b|[.,;:]|$)",
     re.IGNORECASE,
 )

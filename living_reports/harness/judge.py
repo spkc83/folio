@@ -84,10 +84,11 @@ RUBRIC = {
 
 # Words that connect claims and cannot state a fact on their own. When the writer's own words
 # are only these, the text states nothing beyond its claims, and no model needs to read it.
+# "Same", "other", and "second" are not here: they can point to a member or a rank.
 CONNECTORS = frozenset(
-    "in short also and then next finally first second third overall meanwhile by contrast "
-    "however still so here is are the a an to sum up put simply for context as well on other "
-    "hand at same time moreover further furthermore additionally addition summary note that "
+    "in short also and then next finally overall meanwhile by contrast "
+    "however still so here is are the a an to sum up put simply for context as well on "
+    "hand at time moreover further furthermore additionally addition summary note that "
     "this these which with of".split()
 )
 

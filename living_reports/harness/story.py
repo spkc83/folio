@@ -114,16 +114,22 @@ def with_cites(sentence: Sentence) -> str:
     return f"{body}{marks}{end or '.'}"
 
 
+def stored_sentences(text: str) -> list[Sentence]:
+    """A stored paragraph as its sentences, with the findings that each one cites."""
+    return [Sentence(text=s, claims=CITE.findall(s)) for s in SENTENCE_END.split(text.strip()) if s]
+
+
 def story_text(paragraphs: list[list[Sentence]]) -> list[str]:
     return [" ".join(with_cites(s) for s in p) for p in paragraphs if p]
 
 
-_BY = re.compile(r"\bby\s+(?:about\s+|just\s+|only\s+|nearly\s+)?$", re.IGNORECASE)
-_MORE = re.compile(r"^\s*(?:higher|lower|more|less|greater|larger|smaller|above|below|ahead)\b", re.IGNORECASE)
-
-
-_LOSS = re.compile(r"\b(?:declin\w*|drop\w*|fall|falls|fell|decreas\w*|loss|down|reduc\w*)\s+(?:by|of)\s+"
-                   r"(?:about\s+|just\s+|only\s+)?$", re.IGNORECASE)
+_ABOUT = r"(?:(?:about|just|only|nearly|roughly|around|almost|approximately|over|some|a|full)\s+){0,2}"
+_BY = re.compile(rf"\b(?:by|up)\s+{_ABOUT}$", re.IGNORECASE)
+_MORE = re.compile(r"^\s*(?:higher|lower|more|less|greater|larger|bigger|smaller|above|below|ahead)\b", re.IGNORECASE)
+_LOSS = re.compile(
+    r"\b(?:(?:declin\w*|drop\w*|fall(?:s|en|ing)?|fell|decreas\w*|down|reduc\w*|shr[aiu]nk\w*|slid\w*|slip\w*"
+    r"|contract\w*|lost|cut)\s+(?:(?:by|of)\s+)?|loss\s+(?:by|of)\s+)" + _ABOUT + "$", re.IGNORECASE)
+_LOWER = re.compile(r"^\s*(?:lower|less|smaller|below|declin\w*|drop\w*|decreas\w*|fall|reduction)\b", re.IGNORECASE)
 
 
 def wording_problems(text: str, facts: dict[str, Fact]) -> list[str]:
@@ -140,7 +146,7 @@ def wording_problems(text: str, facts: dict[str, Fact]) -> list[str]:
         if fact.formatted.endswith("×") and (_BY.search(before) or _MORE.match(after)):
             problems.append(f"{m.group(0)} ({fact.formatted}) is a ratio, not a difference. Write that one "
                             "value was that many times the other, or leave the ratio out.")
-        if fact.formatted[:1] in "-−" and _LOSS.search(before):
+        if fact.formatted[:1] in "-−" and (_LOSS.search(before) or _LOWER.match(after)):
             problems.append(f"{m.group(0)} is negative already ({fact.formatted}). Write it alone in round "
                             "brackets after the statement, such as \"fell to … (…)\".")
     return problems
@@ -229,21 +235,27 @@ def labeled(text: str, facts: dict[str, Fact], claims: dict[str, Claim] | None =
         f = facts.get(m.group(1))
         return f"{f.formatted} [{f.label}]" if f else "unknown"
     whole = CLAIM.sub(lambda m: claims[m[1]].text if claims and m[1] in claims else "", text)
-    return TOKEN.sub(value, ANY_CLAIM.sub("", whole))
+    # One line: a line break in a label would add a numbered sentence to the list of the check.
+    return " ".join(TOKEN.sub(value, ANY_CLAIM.sub("", whole)).split())
 
 
 def verify(sentences: list[Sentence], brief: str, heading: str, facts: dict[str, Fact],
            turn_id: str, claims: dict[str, Claim] | None = None) -> list[str | None]:
     """For each sentence, ``None`` when the model says that the findings support it, or the problem.
 
-    A sentence that the model gives no answer for is not supported: silence is not a check."""
+    A sentence that the model gives no answer for is not supported: silence is not a check.
+    Two answers for one number, or a number that is not in the list, make all the answers
+    unsafe: a model that counts from 0 gives each sentence the verdict of the next one."""
     if not sentences:
         return []
     listed = "\n".join(f"{n}. {labeled(s.text, facts, claims)}" for n, s in enumerate(sentences, start=1))
     prompt = _VERIFY.format(heading=escape_data(heading), brief=brief, sentences=escape_data(listed))
     try:
-        checks = {c.n: c for c in call_json(prompt, _Checks, "verify", turn_id).checks}
+        answers = call_json(prompt, _Checks, "verify", turn_id).checks
     except InvalidModelOutput:
+        answers = []
+    checks = {c.n: c for c in answers}
+    if len(checks) < len(answers) or not checks.keys() <= set(range(1, len(sentences) + 1)):
         checks = {}
     out: list[str | None] = []
     for n in range(1, len(sentences) + 1):

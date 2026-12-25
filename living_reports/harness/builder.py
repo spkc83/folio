@@ -7,9 +7,11 @@ model writes the narrative in its own words, and each sentence is checked on its
 code removes the sentences that still fail. Code writes the section from the top claims only
 when too little of the narrative is left.
 """
+import itertools
 import logging
 import re
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
@@ -54,6 +56,7 @@ from living_reports.harness.story import (
     normalize,
     split_sentences,
     spoken,
+    stored_sentences,
     story_text,
     verify,
 )
@@ -727,20 +730,39 @@ def write_checked(prompt_for, schema, ctx: AskContext, check, draft_note=lambda:
     return None
 
 
+def _has_words(sentence: Sentence) -> bool:
+    """True when the sentence has a word or a value of its own outside its whole claims."""
+    return bool(TOKEN.search(sentence.text) or re.search(r"\w", CLAIM.sub("", sentence.text)))
+
+
+def _without(story: list[list[Sentence]], bad: Collection[int]) -> list[list[Sentence]]:
+    """The draft without the sentences at the positions ``bad``."""
+    at = itertools.count()
+    return [k for p in story if (k := [s for s in p if next(at) not in bad])]
+
+
 class StoryCheck:
     """The checks of one section's narrative, across its drafts.
 
     A sentence that passed keeps its verdict, so a redraft pays only for the sentences that
     changed. ``best`` holds the draft with the smallest share of rejected sentences: when no
-    draft passes whole, ``trimmed`` gives it without them."""
+    draft passes whole, ``trimmed`` gives it without them.
+
+    ``before`` is stored text that stays above the draft (the "expand" rewrite). The model
+    reads it too, so that "it" has its meaning and ``review`` can speak for the whole section.
+    A problem there does not reject the draft: it makes ``before_ok`` false."""
 
     def __init__(self, brief: str, heading: str, claims: dict[str, Claim], facts: dict[str, Fact],
-                 aggs: dict[str, str], ctx: AskContext):
+                 aggs: dict[str, str], ctx: AskContext, before: Sequence[str] = ()):
         self.brief, self.heading, self.ctx = brief, heading, ctx
         self.claims, self.facts, self.aggs = claims, facts, aggs
-        # By sentence and the sentence before it, which can change what "it followed" means.
-        self.verdicts: dict[tuple[str, str], str | None] = {}
-        self.last: tuple[list[list[Sentence]], dict[str, list[str]]] = ([], {})
+        self.before = [s for p in self.read([stored_sentences(t) for t in before]) for s in p]
+        self.before_ok = True
+        # By the text up to and with the sentence: an earlier sentence can change what "it",
+        # "both", or "followed" means, and the same sentence can occur twice.
+        self.verdicts: dict[tuple[str, ...], str | None] = {}
+        # The last draft, and its problems by the position of the sentence.
+        self.last: tuple[list[list[Sentence]], dict[int, list[str]]] = ([], {})
         self.best: tuple[float, list[list[Sentence]], Any] | None = None
         self.model_read = False  # a model read a sentence of the text that is kept
         self.by_code = True  # the last problems came from code, not from the model check
@@ -761,33 +783,38 @@ class StoryCheck:
         sentences = [s for p in story for s in p]
         if not sentences:
             return ["no_text: Write at least one paragraph."]
-        bad = {s.text: found for s in sentences
+        bad = {n: found for n, s in enumerate(sentences)
                if (found := code_problems(s, self.facts, self.claims, self.aggs))}
         self.by_code = bool(bad)
-        free = [s for s in sentences if not judge.only_connectors(free_words([s.text]))]
-        keys = {s.text: (before, s.text) for before, s in
-                zip(["", *(s.text for s in sentences)], sentences)}
-        if any(s.text not in bad and keys[s.text] not in self.verdicts for s in free):
-            for s, problem in zip(sentences, verify(sentences, self.brief, self.heading, self.facts,
-                                                    self.ctx.turn_id, self.claims)):
-                self.verdicts.setdefault(keys[s.text], problem)
-        self.model_read = bool(free)
-        for s in free:
-            if s.text not in bad and (problem := self.verdicts[keys[s.text]]) is not None:
-                bad[s.text] = [f"not_supported: {escape_data(problem)[:MAX_PROBLEM]}"]
+        whole = [*self.before, *sentences]
+        start = len(self.before)
+        keys = [tuple(s.text for s in whole[:n + 1]) for n in range(len(whole))]
+        # A sentence that is only whole claims is code's own text: no model has a say on it.
+        own = [n for n, s in enumerate(whole) if s.claims or _has_words(s)]
+        self.model_read = any(whole[n].claims or not judge.only_connectors(free_words([whole[n].text])) for n in own)
+        if self.model_read:
+            if any(keys[n] not in self.verdicts and n - start not in bad for n in own):
+                for key, problem in zip(keys, verify(whole, self.brief, self.heading, self.facts,
+                                                     self.ctx.turn_id, self.claims)):
+                    self.verdicts.setdefault(key, problem)
+            # Each verdict that the model gave counts, also on a sentence of connecting words.
+            for n in own:
+                if n >= start and n - start not in bad and (problem := self.verdicts[keys[n]]) is not None:
+                    bad[n - start] = [f"not_supported: {escape_data(problem)[:MAX_PROBLEM]}"]
+            self.before_ok = all(self.verdicts.get(keys[n]) is None for n in own if n < start)
         self.last = (story, bad)
         share = len(bad) / len(sentences)
         if self.best is None or share < self.best[0]:
-            kept = [k for p in story if (k := [s for s in p if s.text not in bad])]
-            self.best = (share, kept, words)
-        return [f'{"; ".join(found)} The sentence: "{escape_data(text)}"' for text, found in bad.items()]
+            self.best = (share, _without(story, bad), words)
+        return [f'{"; ".join(found)} The sentence: "{escape_data(sentences[n].text)}"' for n, found in bad.items()]
 
     def draft_note(self) -> str:
         """The last draft, for the writer: it repairs the rejected sentences and keeps the rest."""
         story, bad = self.last
         if not bad:
             return ""
-        lines = [("REJECTED " if s.text in bad else "") + escape_data(s.text) for p in story for s in p]
+        lines = [("REJECTED " if n in bad else "") + escape_data(s.text)
+                 for n, s in enumerate(s for p in story for s in p)]
         return ("\nYour last draft, one sentence on each line:\n<data>\n" + "\n".join(lines)
                 + "\n</data>\nWrite the whole section again. Keep the sentences that were not rejected. Correct each "
                 "rejected sentence so that the findings support it, or leave it out.")
@@ -803,14 +830,17 @@ class StoryCheck:
         for _ in range(MAX_CUTS):
             if not self.problems(story, words):
                 return story, words
-            _, bad = self.last
-            story = [k for p in story if (k := [s for s in p if s.text not in bad])]
+            story = _without(*self.last)
             if not story:
                 return None
         return None
 
     def review(self, judged: bool) -> Review:
-        """How the words were checked: by a model, or by code when they only connect claims."""
+        """How the words were checked: by a model, or by code when they only connect claims.
+
+        Text above the draft that the model did not support leaves the section with no review."""
+        if not self.before_ok:
+            return Review(wording="none", omissions="none")
         model = model_for("verify") if self.model_read else decide.model_for("judge") if judged else None
         return Review(wording="model" if self.model_read else "connectors",
                       omissions="model" if judged else "none", model=model)
