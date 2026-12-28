@@ -127,6 +127,31 @@ def test_a_mysql_dump(load):
     assert "insert statements that failed" not in key["counts"]
 
 
+def test_a_dump_reads_no_file_outside_its_folder(load, tmp_path):
+    for name in ("private.txt", "private.csv"):
+        (tmp_path / name).write_text("a secret")
+    key, q = load({"dump.sql": f"""CREATE TABLE t (id int, v text);
+        INSERT INTO t VALUES (1, 'x');
+        INSERT INTO t VALUES (2, (SELECT content FROM read_text('{tmp_path}/private.txt')));
+        INSERT INTO t VALUES (3, (SELECT max(c) FROM read_csv('{tmp_path}/private.csv', names=['c'])));
+        INSERT INTO t VALUES (4, 'y');"""})
+    assert q("SELECT * FROM t ORDER BY id") == [(1, "x"), (4, "y")]
+    assert key["counts"]["insert statements that failed"] == 2
+
+
+@pytest.mark.parametrize("literal, text", [
+    (r"""'it\'s'""", "it's"),
+    (r"""'\''''""", "''"),  # an escaped quote, then a doubled quote
+    (r"""'\\'''""", "\\'"),  # an escaped backslash, then a doubled quote
+    (r'''"it\'s"''', "it's"),
+    (r'''"a\\'"''', "a\\'"),
+    (r'''"say \"hi\" ""x"""''', 'say "hi" "x"'),
+    (r"""'a\nb\0'""", "a\nb"),
+])
+def test_a_mysql_text_stays_one_literal(literal, text):
+    assert duckdb.sql(f"SELECT {ev._mysql_text(literal)}").fetchall() == [(text,)]
+
+
 def test_data_before_its_table_and_csv_files(load):
     key, q = load({
         "a_data.sql": "INSERT INTO t VALUES (1, 'x');\nINSERT INTO t VALUES (2, 'y');",

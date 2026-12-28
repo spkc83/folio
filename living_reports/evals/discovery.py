@@ -325,7 +325,7 @@ _MYSQL_INDEX = re.compile(rf"(?:(?:FULLTEXT|SPATIAL)\s+)?(?:KEY|INDEX)\s*(?:{_NA
 _TYPE_END = re.compile(
     r"\b(?:NOT|NULL|DEFAULT|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|COMMENT|AUTO_INCREMENT|"
     r"COLLATE|CHARACTER\s+SET|CHARSET|GENERATED|IDENTITY|ON|KEY|AS)\b", re.I)
-_MYSQL_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "", "b": "\b", "Z": "\x1a", "'": "''",
+_MYSQL_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "", "b": "\b", "Z": "\x1a",
                   "%": "\\%", "_": "\\_"}
 _BATCH_ROWS, _BATCH_CHARS = 1000, 1_000_000
 
@@ -337,11 +337,10 @@ def _names(text: str) -> list[str]:
 
 def _mysql_text(literal: str) -> str:
     quote, body = literal[0], literal[1:-1]
-    if quote == '"':
-        body = body.replace('""', '"').replace("'", "''")
-    if "\\" in body:
-        body = re.sub(r"\\('?'|.)", lambda m: _MYSQL_ESCAPES.get(m[1][0], m[1]), body, flags=re.S)
-    return f"'{body}'"
+    # An escape or a doubled quote is one character, read once from left to right.
+    body = re.sub(rf"\\(.)|{quote}{quote}",
+                  lambda m: _MYSQL_ESCAPES.get(m[1], m[1]) if m[1] is not None else quote, body, flags=re.S)
+    return _text(body)
 
 
 def _standard(statement: str, mysql: bool) -> str:
@@ -437,8 +436,8 @@ def _duckdb_type(con: duckdb.DuckDBPyConnection, declared: str, mysql: bool) -> 
 class _Dump:
     """The tables, keys, comments and rows of a folder of SQL and CSV files."""
 
-    def __init__(self, con: duckdb.DuckDBPyConnection, mysql: bool):
-        self.con, self.mysql = con, mysql
+    def __init__(self, con: duckdb.DuckDBPyConnection, mysql: bool, scratch: str):
+        self.con, self.mysql, self.scratch = con, mysql, scratch
         self.tables: dict[str, tuple[str, dict[str, str]]] = {}  # lower name -> name, columns
         self.primary: dict[str, list[str]] = {}
         self.foreign: list[tuple[str, list[str], str]] = []
@@ -566,7 +565,7 @@ class _Dump:
         value = (lambda c: c) if is_csv else (lambda c: (
             f"replace(replace(replace(replace(replace({c}, '\\\\', chr(1)), '\\t', chr(9)), "
             f"'\\n', chr(10)), '\\r', chr(13)), chr(1), '\\')"))
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
             path = Path(folder) / "rows"
             path.write_text(block, encoding="utf-8", newline="")
             try:
@@ -651,6 +650,15 @@ class _Dump:
         return {**key, "counts": counts}
 
 
+def _only_files_of(con: duckdb.DuckDBPyConnection, folders: list[Path], target: Path) -> None:
+    """The rows of a dump run as SQL, so they must not reach another file or the network."""
+    con.execute(f"SET allowed_directories = [{', '.join(_text(str(f)) for f in folders)}]")
+    own = [f"{target}{end}" for end in ("", ".wal", ".wal.checkpoint", ".wal.recovery")]
+    con.execute(f"SET allowed_paths = [{', '.join(map(_text, own))}]")
+    con.execute("SET enable_external_access = false")
+    con.execute("SET lock_configuration = true")
+
+
 def load_sql(folder: Path, target: Path, pattern: str = "*", dialect: str = "auto") -> dict[str, Any]:
     """A folder of SQL dumps and CSV files as a DuckDB file with no declared key.
 
@@ -663,8 +671,9 @@ def load_sql(folder: Path, target: Path, pattern: str = "*", dialect: str = "aut
     tables = [p for p in files if names[p].endswith((".csv", ".tsv"))]
     mysql = dialect == "mysql" or (dialect == "auto" and any(map(_MYSQL.search, texts)))
     target.unlink(missing_ok=True)
-    with duckdb.connect() as con:
-        dump = _Dump(con, mysql)
+    with tempfile.TemporaryDirectory() as scratch, duckdb.connect() as con:
+        _only_files_of(con, [folder, Path(scratch)], target)
+        dump = _Dump(con, mysql, scratch)
         rest = [s for text in texts for s in _statements(text, mysql) if not dump.define(s[0])]
         dump.fill(rest)
         if dump.tables:
