@@ -297,18 +297,24 @@ export type SuggestedQuestion = { question: string; certified_id?: string | null
 export type Digest = { since: string; until: string; top_changes: ChangeItem[]; suggested_questions: SuggestedQuestion[] };
 
 // The model page (milestone 8): discovery and import proposals.
-export type Probe = { target: string; kind: "uniqueness" | "metric"; status: "pass" | "fail"; detail: string; value: string | null; sql: string };
+export type Probe = { target: string; kind: "uniqueness" | "metric"; status: "pass" | "fail"; detail: string; value: string | null; sql: string; suggested?: boolean };
 export type ProposalView = {
   proposal: { id: string; status: string; proposed_by: string; reason: string; change: { id: string; kind: string; payload: Record<string, unknown> } };
   probe: Probe | null; run_id: string | null; kind: string; node_id: string; summary: string;
 };
 export type Dropped = { name: string; kind: string; reason: string };
-export type DiscoveryRun = { id: string; source_id: string; proposal_ids: string[]; dropped: Dropped[]; skipped: string[]; kept?: string[]; rejected_before?: string[] };
+export type DiscoveryRun = { id: string; source_id: string; proposal_ids: string[]; dropped: Dropped[]; skipped: string[]; kept?: string[]; rejected_before?: string[]; note?: string; unknown_words?: UnknownWord[] };
+/** What a word of a column name can mean. The server's `Role`. */
+export type WordRole = "money" | "quantity" | "duration" | "rate" | "identifier" | "technical";
+/** A word of number columns that Folio does not know, and the columns that use it. */
+export type UnknownWord = { word: string; columns: string[] };
+/** What an owner said a word means. It holds for every source. */
+export type AnsweredWord = { word: string; role: WordRole; by: string; at: string };
 /** A check of a source: what changed in it since the last look. */
 export type SyncRun = { source_id: string; baseline: boolean; found: { kind: string; title: string; detail: string }[]; still_open: number; withdrawn: number; rejected_before: number };
 /** One change in a source that waits for a decision, with every effect of approving it. */
 export type SourceChange = { proposal_id: string; title: string; detail: string; effects: string[]; affected_reports: string[] };
-export type ConfirmResult = { confirmed: string[]; failed: [string, string][] };
+export type ConfirmResult = { confirmed: string[]; failed: [string, string][]; left_out?: string[] };
 export type ImportResult = { run: DiscoveryRun; dropped: Dropped[] };
 
 /** The steps of a running answer (`/api/progress/{id}`). A step with no `seconds` is running. */

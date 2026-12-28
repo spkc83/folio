@@ -132,6 +132,12 @@ def write_keyed_file(path, duplicate_dealer: bool = False):
     return path
 
 
+@pytest.fixture(autouse=True)
+def _own_data_dir(tmp_path, monkeypatch):
+    """A test that opens no store of its own still logs model calls, so it needs a folder."""
+    monkeypatch.setenv("LR_DATA_DIR", str(tmp_path / "lr"))
+
+
 @pytest.fixture
 def keyed_file(tmp_path):
     return write_keyed_file(tmp_path / "test.duckdb")

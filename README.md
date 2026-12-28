@@ -14,7 +14,7 @@ Folio runs on generated demo data. It is a project to learn from and to experime
 - **Ask a follow-up.** Chips under each section suggest the next view, such as "By Region" or "Electronics by Brand".
 - **Edit and publish.** Change a chip, shorten a section, or edit the words. An owner publishes a checked edition, and its questions become certified questions on the home page.
 - **Follow the data.** Load the next data snapshot. Folio checks each claim again and marks the claims that are no longer true.
-- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension. A rerun keeps your labels, targets, and formulas.
+- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension. Code makes the proposals, so discovery works without a model. A model can improve the names and suggest ratios. A rerun keeps your labels, targets, and formulas.
 - **Keep the model current.** Select **Check for changes** to find new, renamed, and removed columns and tables. Example: a load renames `revenue` to `net_revenue`. You approve one change, and the metric and its reports keep working.
 
 ## Quick start

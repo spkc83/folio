@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 
 from living_reports.store import get_store
@@ -123,6 +126,10 @@ def test_a_fact_saved_with_a_snapshot_reads_as_the_demo_source():
     (1200000, "count", "1,200,000"),
     (float("nan"), "percent", "No data"),
     (None, "currency", "No data"),
+    (Decimal("1234.5"), "currency", "$1.2K"),
+    # The minimum of a text or a date column, for example of an imported metric.
+    *((v, f, t) for f in ("currency", "percent", "count", "number")
+      for v, t in (("Austin", "Austin"), (date(2025, 1, 2), "2025-01-02"))),
 ])
 def test_formats(value, fmt, text):
     assert format_value(value, fmt) == text

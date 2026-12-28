@@ -7,6 +7,7 @@ import {
 } from "../lib/api";
 import { ProposalRow } from "./ProposalRow";
 import { SourceChangeCard } from "./SourceChangeCard";
+import { UnknownWords, YourAnswers } from "./UnknownWords";
 
 const GROUPS: [string, string][] = [
   ["Source", "Sources"], ["Dataset", "Datasets"], ["Field", "Fields"],
@@ -23,6 +24,15 @@ export function syncMessage(run: SyncRun): string {
   if (run.still_open) parts.push(`${run.still_open} still open.`);
   if (run.withdrawn) parts.push(`${run.withdrawn} withdrawn, because the source changed again.`);
   if (run.rejected_before) parts.push(`${run.rejected_before} not shown, because an owner rejected the same change before.`);
+  return parts.join(" ");
+}
+
+/** What "Confirm all" did, and why some joins are still there. */
+export function confirmMessage(r: ConfirmResult): string {
+  const parts = [`${r.confirmed.length} confirmed.`];
+  if (r.failed.length) parts.push(`Not confirmed: ${r.failed.map(([, why]) => why).join("; ")}`.replace(/\.?$/, "."));
+  const left = r.left_out?.length ?? 0;
+  if (left) parts.push(`${count(left, "suggested join")} left out, because a person must check ${left === 1 ? "it" : "each one"}. Confirm or reject ${left === 1 ? "it" : "each one"} in its own row.`);
   return parts.join(" ");
 }
 
@@ -48,8 +58,9 @@ export function ModelPage() {
     setDropped(run.dropped);
     const kept = run.kept?.length ? ` The confirmed formula stays for: ${run.kept.join(", ")}.` : "";
     const before = run.rejected_before?.length ? ` ${run.rejected_before.length} not proposed, because an owner rejected the same item before.` : "";
-    setMessage(`${run.proposal_ids.length} proposed, ${run.skipped.length} already in the model, ${run.dropped.length} dropped.${kept}${before}`);
+    setMessage(`${run.proposal_ids.length} proposed, ${run.skipped.length} already in the model, ${run.dropped.length} dropped.${kept}${before}${run.note ? ` ${run.note.replace(/\.?$/, ".")}` : ""}`);
     refresh();
+    client.invalidateQueries({ queryKey: ["unknown-words"] });
   };
   const discover = useMutation({ mutationFn: () => postJSON<DiscoveryRun>("/api/model/discover", { source_id: source }), onSuccess: afterRun, onError: fail });
   const check = useMutation({
@@ -71,7 +82,7 @@ export function ModelPage() {
     mutationFn: () => postJSON<ConfirmResult>("/api/model/proposals/confirm", { ids: null }),
     onSuccess: (r) => {
       setError(null);
-      setMessage(r.failed.length ? `${r.confirmed.length} confirmed. Not confirmed: ${r.failed.map(([, why]) => why).join("; ")}` : `${r.confirmed.length} confirmed.`);
+      setMessage(confirmMessage(r));
       refresh();
     },
     onError: fail,
@@ -121,6 +132,8 @@ export function ModelPage() {
           {found.map((c) => <SourceChangeCard key={c.proposal_id} change={c} owner={owner} />)}
         </section>
       )}
+      {source && <UnknownWords key={source} source={source} owner={owner} />}
+      <YourAnswers owner={owner} />
       {proposals.isSuccess && views.length === 0 && found.length === 0 && (
         <p className="meta">No proposals. Run discovery on a source, or import an Ossie document.</p>
       )}

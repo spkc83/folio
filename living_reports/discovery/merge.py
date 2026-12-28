@@ -6,6 +6,7 @@ meaning that is empty. Everything else stays as it is live. A document that a pe
 imports is that person's statement, so it can change each key that it states.
 """
 import json
+from collections.abc import Iterable
 
 from folio_graph import NodeChange
 from living_reports.reports.lineage import SYSTEM
@@ -64,13 +65,24 @@ def _ends(p: dict) -> tuple:
     return (p["from_dataset"], p["to_dataset"], tuple(p["from_columns"]), tuple(p["to_columns"]))
 
 
-def align(changes: list[NodeChange], live) -> tuple[list[NodeChange], list[tuple[str, str, str]]]:
+def same_thing(change: NodeChange) -> tuple | None:
+    """Equal for two changes that are one join or one formula under two names. ``None``: the id
+    of the change is its only name."""
+    if change.kind == "Relationship":
+        return change.kind, _ends(change.payload)
+    return (change.kind, _formula(change.payload)) if change.kind == "MetricBinding" else None
+
+
+def align(
+    changes: list[NodeChange], live, held: Iterable[NodeChange] = ()
+) -> tuple[list[NodeChange], list[tuple[str, str, str]], dict[str, str]]:
     """Drafted changes under the names that the live model uses for the same things.
 
     Discovery names a thing after the catalog. The live model can use another name for it: a
     dataset imported as ``Sale``, a field whose column was renamed, a metric with the same
-    formula. Without this step a rerun adds each of them a second time. Returns the changes
-    and the dropped ones as ``(id, kind, reason)``.
+    formula. Without this step a rerun adds each of them a second time. ``held`` are pending
+    joins and metrics whose names count too. Returns the changes, the dropped ones as ``(id,
+    kind, reason)``, and the new id of each drafted id that stays.
     """
     nodes = {n.id: n for n in live.nodes()}
 
@@ -86,10 +98,15 @@ def align(changes: list[NodeChange], live) -> tuple[list[NodeChange], list[tuple
     }
     by_ends = {_ends(n.payload): n.id for n in of("Relationship")}
     by_formula = {_formula(n.payload): n.id for n in of("MetricBinding")}
+    for c in held:
+        if c.kind == "Relationship":
+            by_ends.setdefault(_ends(c.payload), c.id)
+        elif c.kind == "MetricBinding":
+            by_formula.setdefault(_formula(c.payload), c.id)
     datasets: dict[str, str] = {}
     members: dict[str, str] = {}
     gone: dict[str, str] = {}
-    out: list[NodeChange] = []
+    out: list[tuple[str, NodeChange]] = []  # the drafted id, and the change
 
     def drop(c: NodeChange, reason: str) -> None:
         gone[c.id] = reason
@@ -156,21 +173,27 @@ def align(changes: list[NodeChange], live) -> tuple[list[NodeChange], list[tuple
             continue
         if c.kind == "MetricBinding":
             members[c.id] = new_id  # a ratio names its parts by metric id
-        out.append(NodeChange(id=new_id, kind=c.kind, payload=p))
+        out.append((c.id, NodeChange(id=new_id, kind=c.kind, payload=p)))
     # Two drafted items can be one live thing (two names for one formula): the first stays.
     unique: dict[str, NodeChange] = {}
-    for c in out:
-        unique.setdefault(c.id, c)
-    return list(unique.values()), dropped
+    renamed: dict[str, str] = {}
+    for drafted, c in out:
+        if c.id not in unique:
+            unique[c.id], renamed[drafted] = c, c.id
+    return list(unique.values()), dropped, renamed
+
+
+def rejected_changes(graph) -> list:
+    """The changes that a person rejected. A rename and a replaced item are not rejections."""
+    return [
+        p.change for p in graph.backend.proposals("rejected")
+        if p.decided_by != SYSTEM and not (p.note or "").startswith(RENAMED)
+    ]
 
 
 def rejected_payloads(graph) -> set[str]:
-    """The changes that a person rejected. A rename and a replaced item are not rejections."""
-    return {
-        change_key(p.change)
-        for p in graph.backend.proposals("rejected")
-        if p.decided_by != SYSTEM and not (p.note or "").startswith(RENAMED)
-    }
+    """The key of each change that a person rejected."""
+    return {change_key(c) for c in rejected_changes(graph)}
 
 
 def change_key(change) -> str:

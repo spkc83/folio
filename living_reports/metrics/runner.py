@@ -3,6 +3,7 @@ import json
 import math
 import re
 from datetime import datetime
+from numbers import Number
 from typing import Any, Literal
 
 from pydantic import BaseModel, model_validator
@@ -172,6 +173,8 @@ def run_query(
 def format_value(value: Any, fmt: str) -> str:
     if value is None or (isinstance(value, float) and not math.isfinite(value)):
         return NO_DATA
+    if not isinstance(value, Number):  # the minimum of a text or a date column
+        return str(value)
     if fmt == "percent":
         return f"{value * 100:.2f}%"
     if fmt == "count":

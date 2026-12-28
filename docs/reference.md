@@ -67,7 +67,7 @@ A JSON schema forces valid JSON, but it does not force short JSON. Without limit
 
 Keep each limit below 2,000. If a limit is 2,000 or more, llama.cpp rejects the schema with "failed to parse grammar", and each call fails. Thus `bound_schema` also reduces a larger limit that a model declares to 1,999.
 
-The discovery schema takes its enums from the catalog of the source. Each dataset, column, and member that the model can write is an enum value. A column that Folio cannot read is in no enum. The enums have at most 20 datasets and 400 members, so a wide catalog also gives a small grammar. Each free-text string in this schema has a `maxLength` of 200 or less.
+Discovery asks small questions about a draft that code made. The names of the metrics and the tables in each schema are enums, so the model cannot write a name that does not exist. One question covers at most 10 metrics, one column, or one list of 60 totals. Each free-text string has a `maxLength` of 200 or less.
 
 The Anthropic backend does not send the schema. Folio validates every output and asks the model for a repair, so all backends stay safe.
 
@@ -303,16 +303,44 @@ The model page (`/model`) turns a source into a semantic model. A person confirm
 4. Read the probe of each item.
 5. Select **Confirm** for one item, or **Confirm all**.
 
-Discovery reads the catalog of the source: tables, columns, types, declared keys, row counts, distinct counts, null rates, and the comments of the database, and three sample values for each column. The model gets the catalog, never the full data. The model proposes datasets with a description, the time field, dimensions, field synonyms, relationships, up to 12 typed metrics, and up to 6 ratios of two metrics. It can propose a better direction for a metric. It never proposes a target, because a target is a business decision. Folio then checks each item in code:
+Discovery needs no model. Code reads the catalog of the source: tables, columns, types, declared keys, row counts, distinct counts, null rates, and the comments of the database. It measures the keys, the 0/1 columns, and the snapshot tables on the data. Then it makes the draft. The same database gives the same draft.
+
+| Column | Proposal | Example |
+|---|---|---|
+| Only 0 and 1 | A rate and a count | `sales.is_returned` gives "Returned rate" and "Returned count" |
+| Money or a quantity | A sum | `sales.discount` gives "Total discount" |
+| A price, a rate, a score, or a length of time | An average | `invoices.payment_days` gives "Average payment days" |
+| The many side of a join | A distinct count | `sales.store_id` gives "Number of stores" |
+| A date in the table | The time field, and a count of the rows | `sales.sale_date` gives "Number of sales" |
+| Text with 2 to 100 distinct values, or a year | A dimension | `stores.region` |
+
+**Evidence.** For each column, the first evidence that applies decides: a key, the 0/1 values, your answer about a word, the comment of the database, and then the type and the words of the name. If nothing applies, Folio proposes no metric. It does not guess.
+
+**Snapshot tables.** Some tables have one row for each thing and each date. Example: `employee_months` has one row for each employee and month. A sum of the salaries over 24 months counts each person 24 times, so Folio proposes "Average salary" and no total. Money that adds up over the dates, such as revenue, sales, or cost, gets a total. Example: a table has one row for each store and day, with a revenue of $100, $120, and $80 on three days. Folio proposes "Total revenue", which is $300. A name or a comment with a word such as "inventory", "standard", or "ytd" gets the average.
+
+**The model improves the draft.** If a model answers, it can give better labels, definitions, synonyms, an empty better direction, and up to 6 ratios of two metrics. It can also suggest a join for a column that code could not place. Code checks each answer. The model cannot change a formula, a time field, or a join that code found.
+
+- A label of the model replaces the label of code only if it keeps each subject word and adds no new one. It can use the words of the old label, the column, and the table, with units and currencies written out. Example: "Total amount eur" can become "Total amount in euros", but "Late rate" cannot become "Delivery rate".
+- Any other label becomes a synonym. Example: "Attrition rate" becomes a synonym of "Leaver rate".
+- Folio refuses a label or a synonym that names another table or the column of another metric. Example: "Number of customers" is no name for the number of deliveries. It also refuses a unit or a currency that the column does not have, such as pounds for `weight_kg`.
+- Code writes the label of a ratio, for example "Freight charge per shipment". A label of the model replaces it by the same rules.
+- The probe of the metric says what the model added or changed. Example: "The model added the names: Attrition rate, Turnover. The model says that lower is better." Read these words before you confirm the metric.
+
+If the model does not answer, the run says "Names were not improved: the model did not answer", and the draft stays. Discovery never proposes a target, because a target is a business decision.
+
+**Words that Folio does not know.** The page lists the words that stopped a metric, with their columns. Example: `teu` in `shipments.teu`. Select what the word measures, for example "Quantity", and then select **Save**. The next discovery run uses your answer for every source. "Not a measure" stops the question and gives no metric. Your earlier answers are under **Your answers**, where you can change or remove them. Only an owner can answer.
+
+Folio then checks each item on the data:
 
 - A relationship must have a unique key on its one side. Example: "stores.store_id is unique over 120 rows". If a key has duplicates, Folio drops the relationship and gives the count of duplicate keys.
 - The values of a relationship must match. Example: "100% of sales.store_id match". Below 50%, Folio drops the relationship. Below 95%, Folio proposes it with a warning. If the count takes more than 20 seconds, the probe says that the values were not checked.
 - If two joins connect the same tables, each join on another name gets a role. Example: `sales.ship_store_id` gives the join `sales_stores_ship`. A question about stores uses the join on `store_id`.
 - If the metric of a ratio fails, the ratio fails too.
+- Both parts of a ratio must be a sum or a count. This rule also holds for an imported ratio. Example: Folio drops "average order value per shipment", because an average is no part of a ratio.
 - A metric compiles through the query engine and runs once with a limit of one row. The probe shows the metric label and the value. If the metric needs a dropped relationship, Folio drops the metric too.
 - A column with a type that Folio cannot read (for example `BLOB` or `TIME`) is not proposed. The run lists it as dropped with the reason "unsupported type BLOB".
 
-Each item that passes becomes a proposal. Nothing changes in the model until a person confirms it. **Confirm all** confirms in this order: sources, datasets, fields, relationships, metrics. If you confirm one metric before its field, the page shows "Confirm sales.revenue first" and writes nothing. **Rename** changes the label of a field or a metric. The id does not change. The person who renames an item becomes its proposer, so another owner must confirm it. The page confirms only proposals from discovery or an import.
+Each item that passes becomes a proposal. Nothing changes in the model until a person confirms it. **Confirm all** confirms in this order: sources, datasets, fields, relationships, metrics. It leaves out each join that the model suggested. Confirm such a join alone, after you read it. If you confirm one metric before its field, the page shows "Confirm sales.revenue first" and writes nothing. **Rename** changes the label of a field or a metric. The id does not change. The person who renames an item becomes its proposer, so another owner must confirm it. The page confirms only proposals from discovery or an import.
 
 Discovery never moves a dataset of another source. If `sales` belongs to `duckdb_demo`, a run on a second source drops `sales` and each item that uses it, with the reason "sales belongs to source duckdb_demo".
 
@@ -324,14 +352,32 @@ If you run discovery again, Folio keeps what a person confirmed. The rules are:
 - If a table has a new primary key, the old key stays only while its values are unique, because a confirmed join can need it. Example: a rebuilt `stores` table has the key `id`, and each `store_code` is there twice. The run lists `stores.store_code` as dropped with the reason "it has 12 duplicate keys". After you confirm the dataset, Folio refuses a question that needs the join on `store_code`. Without this rule, the join would count each sale twice.
 - If the draft has a different formula for a confirmed metric, the page says "The confirmed formula stays for: revenue."
 - If a metric, a join, or a column is in the model under another name, Folio does not add it again.
+- If a pending item from an earlier run has another name for the same formula or join, the new item replaces it. If a person edited or renamed the pending item, or if a pending ratio uses it, the item keeps its name.
+- If you reject a join, the next run can propose the next table that holds the values. Example: you reject the join from `payment.student_id` to `student`, and the next run proposes `student_profile`.
 - Folio does not propose an item again after a person rejected it. To propose it again, send `include_rejected: true` to `POST /api/model/discover`.
 - An item that is out of date cannot be confirmed. If a person changed the metric after the proposal, the confirm fails with "revenue changed after this was proposed." This rule applies to every proposal.
 
-**Source with many tables.** One model call reads at most 20 tables. Folio puts tables that join in the same call, and it makes the joins between two calls from the names and keys. A run reads at most `LR_DISCOVERY_MAX_TABLES` tables (default 100). It takes tables with joins first, then the largest tables. The run lists each table that it did not read.
+**Source with many tables.** A run reads at most `LR_DISCOVERY_MAX_TABLES` tables (default 100). It takes tables with joins first, then the largest tables. The run lists each table that it did not read.
 
-**Joins that the model leaves out.** Folio adds a join that the model left out when the names match, the key is unique, and at least 95% of the values match. The probe then says "The model left out this join; Folio added it."
+**How Folio finds joins.** A declared foreign key always wins. For each other column, Folio uses these rules:
 
-**Joins that discovery cannot find.** Discovery can miss a join when the two column names have no word in common. Example: `shipments.consignee` holds customer ids. Values that match by chance also pass the probe. Read each join before you confirm it.
+1. The names must match. Examples: `sales.store_id` and `stores.store_id`, or `vendor_id` and the table `vendor`. `UnitPrice` and `unit_price` are the same name.
+2. A name with only technical words, such as `seq_no`, is no join column. A measure, such as `list_price`, is no join column either.
+3. The key of the other table must hold at least 95% of the values.
+4. If more than one table passes, the table with the fewest keys wins. But a table that holds fewer of the values never wins over a table that the column names. Example: `student` holds 100% of the values of `payment.student_id`, and the smaller table `student_profile` holds 96%. The join goes to `student`. The probe names the other tables: "These tables also hold the values: student_profile."
+5. If no table passes, Folio proposes the table that the column names, from 50% of the values, with a warning.
+
+**Limits of discovery.**
+
+- Without a model, Folio misses a join when the two names have no word in common. Example: `shipments.consignee` holds customer ids.
+- Rule 4 can select a small table that holds the values by chance. Read each join before you confirm it.
+- Folio finds a join on more than one column only if the database declares it.
+- A money column gets a sum only. Add "Average sale value" yourself, or accept a ratio from the model.
+- A column of the type boolean gets a count and no rate, because the databases cannot average a boolean. A 0/1 column of numbers gets both.
+- In a snapshot table, the count of a 0/1 column is correct for an event, such as `is_leaver`. For a state, such as `is_active`, it counts each thing one time for each date. Do not confirm that count.
+- A table of daily totals, with one row for each store and day, looks like a snapshot table. Revenue, sales, and cost get a total there. Other columns, such as `amount`, `units`, or `visits`, get an average only. Add the total yourself.
+- In a snapshot table, a running total gets a wrong total if its name and comment do not say so. Example: `revenue` that contains all revenue since January. Do not confirm that metric.
+- Questions do not use a join from a table to itself, such as `employees.reports_to`.
 
 ### Check a source for changes
 

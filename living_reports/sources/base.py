@@ -52,6 +52,8 @@ class ColumnInfo(BaseModel):
     # Set by discovery's exact key check. ``distinct_count`` is an estimate, so it cannot
     # say that a column is unique. None: not measured.
     unique: bool | None = None
+    # Set by discovery: every value is 0 or 1, and both occur. None: not measured.
+    flag: bool | None = None
     # The database's own description of the column.
     comment: str | None = None
 
@@ -65,6 +67,9 @@ class TableInfo(BaseModel):
     unique_keys: list[list[str]] = []
     foreign_keys: list[ForeignKey] = []
     comment: str | None = None
+    # Set by discovery: the identifier and the date of a snapshot table, such as
+    # ``["employee_id", "month"]``. A sum over its dates counts each identifier many times.
+    snapshot: list[str] = []
 
     @property
     def table(self) -> str:

@@ -241,3 +241,25 @@ def test_plain_confirms_still_work_with_a_lineage(empty_store, run):
                           empty_store)
     confirm_proposals(None, "omar", empty_store)  # discovery, then ana: omar may decide
     assert empty_store.graph.proposal(new.id).status == "confirmed"
+
+
+def _mark_suggested(store, pid):
+    store.execute("UPDATE discovery_probes SET payload = json_set(payload, '$.suggested', "
+                  "json('true')) WHERE proposal_id = ?", (pid,))
+
+
+def test_confirm_all_leaves_out_a_join_that_a_model_suggested(empty_store, run):
+    join = pid_of(empty_store, "orders_dealer")
+    _mark_suggested(empty_store, join)
+    result = confirm_proposals(None, "omar", empty_store)
+    assert result.failed == [] and result.left_out == [join]
+    assert [p.id for p in empty_store.graph.pending()] == [join]
+    result = confirm_proposals([join], "omar", empty_store)
+    assert result.confirmed == [join] and result.left_out == []
+
+
+def test_a_rename_keeps_the_mark_of_a_suggestion(empty_store, run):
+    old = pid_of(empty_store, "fraud_loss")
+    _mark_suggested(empty_store, old)
+    new = rename_proposal(old, "Loss", "ana", empty_store).id
+    assert confirm_proposals(None, "omar", empty_store).left_out == [new]

@@ -1,0 +1,96 @@
+# What the words of a column name say about the column. General English and common database
+# abbreviations only: a word of one industry or one database gets its meaning from the owner.
+# A word is in one of these lists at most. A plural is found through its singular.
+
+# A total in a currency. A sum makes sense. "credit" is not here: it is also a course credit.
+money: [amount, balance, bill, billing, bonus, budget, cash, charge, commission, compensation,
+  cost, debit, debt, deposit, discount, dividend, donation, earnings, expenditure, expense,
+  fare, fee, funding, income, interest, loan, loss, payment, payroll, penalty, premium, proceeds,
+  profit, rebate, refund, rent, revenue, royalty, salary, sales, savings, spend, spending, subsidy,
+  surcharge, tax, tip, toll, turnover, vat, wage]
+# What one unit costs. An average in a currency.
+price: [msrp, price, tariff]
+# A number that adds up.
+quantity: [area, attendance, attendees, clicks, complaints, consumption, copies, count, customers,
+  defects, distance,
+  employees, errors, failures, guests, headcount, impressions, inventory, items, mileage, orders, output, passengers,
+  pieces, population, quantity, seats, sessions, stock, transactions, units, views, visitors,
+  visits, volume, votes, weight]
+# A length of time. An average.
+duration: [age, days, delay, downtime, duration, elapsed, hours, latency, minutes, months, quarters,
+  runtime, seconds, tenure, time, uptime, weeks, years,
+  hr, hrs, mins, ms, msec, millis, milliseconds, sec, secs, yrs, mth, mths, wks]
+# A share or a rate. An average, as a percent when the values are at most 1.
+rate: [fraction, margin, markup, percent, percentage, probability, proportion, rate, ratio, share,
+  utilization, yield]
+# A level that does not add up. An average.
+score: [density, depth, efficiency, grade, height, humidity, index, intensity, length, pressure,
+  rating, satisfaction, score, speed, temperature, thickness, velocity, voltage, width]
+# It names one thing. "number" at the start of a name is a quantity: see words.py.
+identifier: [account, barcode, code, email, fax, guid, id, identifier, isbn, key, number, phone,
+  pin, postcode, reference, sku, ssn, telephone, uid, url, uuid, zip, zipcode]
+# It is about the row or its place, not about the business.
+technical: [checksum, epoch, flag, hash, lat, latitude, line, lng, lon, longitude, offset, ordinal,
+  position, rank, revision, row, rowid, rowversion, seq, sequence, sort, timestamp,
+  version]
+# A part of a date. A dimension, never a measure.
+calendar: [date, day, decade, hour, minute, month, period, quarter, week, weekday, year]
+# A class that a person groups by, also when the values are numbers.
+category: [band, bracket, category, center, centre, class, department, gender, group, kind, level,
+  mode, priority, region, segment, stage, state, status, step, tier, type, zone]
+
+# A unit after a word, as in "weight_kg". Alone it is a quantity.
+unit: [acre, cm, feet, foot, ft, gallon, gb, gram, hectare, inch, kb, kg, kilo, kilogram,
+  kilometer, kilometre, km, kw, kwh, lb, lbs, liter, litre, mb, meter, metre, mg, mile, ml, mm,
+  mwh, ounce, oz, pound, sqft, sqm, tb, ton, tonne, yard]
+# A currency after a word, as in "price_usd". Alone it is money.
+currency: [aud, cad, chf, cny, dollar, eur, euro, gbp, inr, jpy, usd]
+
+# Words that describe the word before or after them, so they never decide.
+modifier: [accrued, accumulated, active, actual, additional, adjusted, allocated, annual, approved,
+  available, base, billed, budgeted, cancelled, canceled, charged, closed, completed, cumulative,
+  current, daily, delivered, due, earned, estimated, expected, final, first, forecast, given, gross,
+  hourly, initial, invoiced, large, last, late, loaded, monetary, monthly, net, new, next, old, open,
+  ordered, original, outstanding, overall, overdue, owed, paid, pending, planned, previous, prior,
+  projected, purchased, quarterly, received, refunded, rejected, remaining, required, reserved,
+  returned, scheduled, shipped, small, sold, spent, standard, this, total, unpaid, used, weekly,
+  worked, yearly, ytd, mtd, qtd, c, f, g, l, m, s]
+# The rest of the name describes the words before one of these: "days_to_pay" are days.
+preposition: [after, as, at, because, before, between, during, for, from, if, 'in', into, of, 'on',
+  over, since, that, to, under, until, when, where, which, who, with, within]
+# Grammar with no meaning for a column.
+small: [a, an, and, are, be, been, by, can, did, does, had, has, have, is, its, 'no', non, 'not',
+  or, per, the, was, were, without]
+# An average or an extreme of other values, so a sum of it means nothing.
+aggregate: [average, max, maximum, mean, median, min, minimum, stddev]
+
+# A stamp that the system writes. ``changed`` moves with each edit, so it dates no event.
+created: [created, creation, entered, etl, ingested, inserted, loaded]
+changed: [changed, edited, modified, refreshed, synced, updated]
+
+# Money that is often stored as a share. Values of at most 1 are a rate.
+often_share: [commission, discount, interest, rebate, tax, vat]
+
+# Money of a period: what one day earns or costs adds up over the days. The other money words can
+# be a level ("salary", "balance"), so they get no sum in a table with a row for each date.
+adds_up: [cost, donation, expenditure, expense, loss, proceeds, profit, refund, revenue, sales,
+  spend, spending]
+# With one of these the money is the same money again on the next date: "inventory_cost",
+# "revenue_ytd", "standard_cost".
+level: [accrued, accumulated, annual, balance, budget, budgeted, cumulative, current, debt,
+  estimated, inventory, last, loan, mtd, next, open, outstanding, planned, previous, prior, qtd,
+  remaining, running, salary, standard, stock, wage, yearly, ytd]
+
+lower_is_better: [complaint, cost, damage, defect, delay, downtime, error, expense, failure, fault,
+  fraud, late, loss, overdue, penalty]
+higher_is_better: [earnings, income, profit, revenue, satisfaction, savings, uptime]
+
+abbreviations: {acct: account, amnt: amount, amt: amount, avg: average, bal: balance,
+  cat: category, chg: charge, chrg: charge, cnt: count, cust: customer,
+  dept: department, disc: discount, dt: date, dur: duration,
+  emp: employee, est: estimated, hgt: height, len: length,
+  mgr: manager, nbr: number, 'no': number, nr: number, num: number, ord: order, pct: percent,
+  perc: percent, pmt: payment, pop: population, prc: price, prob: probability, prod: product,
+  pymt: payment, qty: quantity, qtr: quarter, ref: reference, sal: salary,
+  std: standard, sum: total, temp: temperature, tot: total, trans: transaction,
+  txn: transaction, util: utilization, vol: volume, wgt: weight, wt: weight, yr: year}

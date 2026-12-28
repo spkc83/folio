@@ -13,6 +13,7 @@ from living_reports.api.auth import role_of
 from living_reports.api.deps import Stores, stores
 from living_reports.api.routes_graph import RejectBody, _pending
 from living_reports.context.sync import SourceChange, SyncRun, source_changes, sync
+from living_reports.discovery.answers import Answer, answer, answers, forget, open_words
 from living_reports.discovery.confirm import (
     NO_SUCH,
     NOT_MODEL,
@@ -30,8 +31,8 @@ from living_reports.discovery.run import (
     list_pending,
     propose_changes,
 )
-from living_reports.harness.builder import INVALID, UNAVAILABLE, AskContext
-from living_reports.harness.llm import InvalidModelOutput, ModelUnavailable
+from living_reports.discovery.words import Role, UnknownWord
+from living_reports.harness.builder import AskContext
 from living_reports.reports import changes
 from living_reports.reports.signoff import Conflict, Forbidden
 from living_reports.semantic.kinds import SourcePayload
@@ -60,6 +61,15 @@ class SyncBody(BaseModel):
 
 class ConfirmBody(BaseModel):
     ids: list[str] | None = None
+
+
+class WordAnswer(BaseModel):
+    word: str
+    role: Role
+
+
+class ForgetBody(BaseModel):
+    word: str
 
 
 class RenameBody(BaseModel):
@@ -94,10 +104,6 @@ def run_discovery(body: DiscoverBody, s: Stores = Depends(stores)) -> DiscoveryR
     ctx = context_for(body.source_id, s)
     try:
         return discover(body.source_id, ctx, include_rejected=body.include_rejected)
-    except ModelUnavailable as error:
-        raise HTTPException(status_code=503, detail=UNAVAILABLE) from error
-    except InvalidModelOutput as error:
-        raise HTTPException(status_code=502, detail=INVALID) from error
     except SourceError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except (ValueError, GraphError) as error:
@@ -119,6 +125,38 @@ def check_source(body: SyncBody, s: Stores = Depends(stores)) -> SyncRun:
 def list_source_changes(s: Stores = Depends(stores)) -> list[SourceChange]:
     """The findings that wait for a decision. The graph routes confirm or reject each one."""
     return source_changes(s.store)
+
+
+@router.get("/words", response_model=list[UnknownWord])
+def list_open_words(source_id: str, s: Stores = Depends(stores)) -> list[UnknownWord]:
+    """The words of the last discovery run that Folio does not know and nobody answered."""
+    context_for(source_id, s)
+    return open_words(s.store, source_id)
+
+
+@router.post("/words", response_model=WordAnswer)
+def answer_word(body: WordAnswer, s: Stores = Depends(stores)) -> WordAnswer:
+    """Say what a word means. The next discovery run of every source uses it."""
+    owner(s)
+    try:
+        answer(s.store, body.word, body.role, s.user)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return body
+
+
+@router.get("/words/answers", response_model=list[Answer])
+def list_answers(s: Stores = Depends(stores)) -> list[Answer]:
+    """What owners said words mean, for every source."""
+    return answers(s.store)
+
+
+@router.post("/words/forget", response_model=ForgetBody)
+def forget_word(body: ForgetBody, s: Stores = Depends(stores)) -> ForgetBody:
+    """Remove an answer. Folio asks again after the next discovery run."""
+    owner(s)
+    forget(s.store, body.word)
+    return body
 
 
 @router.get("/proposals", response_model=list[ProposalView])

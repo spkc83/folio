@@ -2,10 +2,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from living_reports.api.app import create_app
-from living_reports.harness.builder import UNAVAILABLE
 from living_reports.store import get_store
 
-from .conftest import AUTHOR, OWNER, use_source
+from .conftest import AUTHOR, OWNER, context, use_source
 
 ROUTED = {"objective": "why",
           "query": {"metrics": ["fraud_loss"], "dimensions": ["orders.sales_channel"]},
@@ -22,11 +21,11 @@ def client(monkeypatch, tmp_path, keyed_file):
         yield c
 
 
-def _discover(client, fake_llm, draft):
-    fake_llm.push(draft.model_dump())
-    r = client.post("/api/model/discover", json={"source_id": "test"}, headers=OWNER)
-    assert r.status_code == 200, r.text
-    return r.json()
+def _discover(draft):
+    """A discovery run with a fixed draft, so that a test knows each proposal."""
+    from living_reports.discovery.run import discover
+
+    return discover("test", context(get_store()), draft=draft).model_dump()
 
 
 def _pid(client, node_id):
@@ -38,10 +37,10 @@ def test_the_app_seeds_no_demo_model_without_the_demo_source(client):
     assert get_store().graph.slice().node("duckdb_demo") is None
 
 
-def test_discover_needs_an_owner(client, fake_llm, draft):
+def test_discover_needs_an_owner(client, draft):
     r = client.post("/api/model/discover", json={"source_id": "test"}, headers=AUTHOR)
     assert r.status_code == 403 and r.json()["detail"] == "Only an owner can change the model."
-    assert len(_discover(client, fake_llm, draft)["proposal_ids"]) == N_PROPOSED
+    assert len(_discover(draft)["proposal_ids"]) == N_PROPOSED
 
 
 def test_discover_unknown_source_is_404(client):
@@ -49,20 +48,62 @@ def test_discover_unknown_source_is_404(client):
     assert r.status_code == 404
 
 
-def test_discover_without_a_model_is_503(client, fake_llm):
-    fake_llm.push(None)
+@pytest.mark.parametrize("replies", [(None,) * 20, ("not json",) * 20])
+def test_discover_without_a_useful_model_still_proposes(client, fake_llm, replies):
+    fake_llm.push(*replies)
     r = client.post("/api/model/discover", json={"source_id": "test"}, headers=OWNER)
-    assert r.status_code == 503 and r.json() == {"detail": UNAVAILABLE}
+    assert r.status_code == 200, r.text
+    assert r.json()["proposal_ids"]
+    assert r.json()["note"].startswith("Names were not improved")
 
 
-def test_discover_with_invalid_output_is_502(client, fake_llm):
-    fake_llm.push("not json", "not json", "not json")
-    r = client.post("/api/model/discover", json={"source_id": "test"}, headers=OWNER)
-    assert r.status_code == 502
+def _run_with_words(words):
+    """The last discovery run of the source, with these unknown words."""
+    import json
+
+    store = get_store()
+    payload = {"by": "discovery",
+               "unknown_words": [{"word": w, "columns": c} for w, c in words.items()]}
+    store.execute("INSERT INTO discovery_runs VALUES ('r1', 'test', '2026-01-01', ?)",
+                  (json.dumps(payload),))
 
 
-def test_proposals_list_and_single_confirm_conflict(client, fake_llm, draft):
-    _discover(client, fake_llm, draft)
+def test_an_owner_answers_an_open_word(client):
+    _run_with_words({"zed": ["a.zed"], "teu": ["a.teu", "b.teu"]})
+    url = "/api/model/words"
+    words = client.get(url, params={"source_id": "test"}, headers=AUTHOR)
+    assert words.json() == [{"word": "teu", "columns": ["a.teu", "b.teu"]},
+                            {"word": "zed", "columns": ["a.zed"]}]
+    body = {"word": "teu", "role": "quantity"}
+    r = client.post(url, json=body, headers=AUTHOR)
+    assert r.status_code == 403 and r.json()["detail"] == "Only an owner can change the model."
+    r = client.post(url, json=body, headers=OWNER)
+    assert r.status_code == 200 and r.json() == body
+    left = client.get(url, params={"source_id": "test"}).json()
+    assert [w["word"] for w in left] == ["zed"]
+
+
+def test_an_owner_lists_and_removes_an_answer(client):
+    client.post("/api/model/words", json={"word": "teu", "role": "quantity"}, headers=OWNER)
+    url = "/api/model/words/answers"
+    listed = client.get(url, headers=AUTHOR).json()
+    assert [(a["word"], a["role"], a["by"]) for a in listed] == [("teu", "quantity", "omar")]
+    assert listed[0]["at"]
+    forget, body = "/api/model/words/forget", {"word": "teu"}
+    assert client.post(forget, json=body, headers=AUTHOR).status_code == 403
+    assert len(client.get(url).json()) == 1
+    assert client.post(forget, json=body, headers=OWNER).status_code == 200
+    assert client.get(url).json() == []
+
+
+def test_a_bad_word_answer_is_422_and_an_unknown_source_is_404(client):
+    for body in ({"word": "teu", "role": "weight"}, {"word": " ", "role": "money"}):
+        assert client.post("/api/model/words", json=body, headers=OWNER).status_code == 422
+    assert client.get("/api/model/words", params={"source_id": "ghost"}).status_code == 404
+
+
+def test_proposals_list_and_single_confirm_conflict(client, draft):
+    _discover(draft)
     views = client.get("/api/model/proposals", headers=AUTHOR).json()
     assert len(views) == N_PROPOSED
     assert sum(1 for v in views if v["probe"]) == 5
@@ -71,8 +112,8 @@ def test_proposals_list_and_single_confirm_conflict(client, fake_llm, draft):
     assert r.status_code == 409 and r.json() == {"detail": "Confirm orders.loss_amount first"}
 
 
-def test_confirm_needs_an_owner(client, fake_llm, draft):
-    _discover(client, fake_llm, draft)
+def test_confirm_needs_an_owner(client, draft):
+    _discover(draft)
     r = client.post("/api/model/proposals/confirm", json={"ids": None}, headers=AUTHOR)
     assert r.status_code == 403
     assert len(client.get("/api/model/proposals").json()) == N_PROPOSED
@@ -81,7 +122,7 @@ def test_confirm_needs_an_owner(client, fake_llm, draft):
 def test_confirm_all_then_ask_answers_from_the_new_model(client, fake_llm, draft):
     from living_reports.sources.registry import active_source
 
-    _discover(client, fake_llm, draft)
+    _discover(draft)
     r = client.post("/api/model/proposals/confirm", json={"ids": None}, headers=OWNER)
     assert r.status_code == 200 and r.json()["failed"] == []
     assert len(r.json()["confirmed"]) == N_PROPOSED
@@ -94,8 +135,8 @@ def test_confirm_all_then_ask_answers_from_the_new_model(client, fake_llm, draft
     assert report["facts"]["q1_total.fraud_loss"]["formatted"] == "$7.5K"
 
 
-def test_rename_and_reject_endpoints(client, fake_llm, draft):
-    _discover(client, fake_llm, draft)
+def test_rename_and_reject_endpoints(client, draft):
+    _discover(draft)
     pid = _pid(client, "orders.sales_channel")
     r = client.post(f"/api/model/proposals/{pid}/rename", json={"label": "Channel"}, headers=AUTHOR)
     assert r.status_code == 403
@@ -113,10 +154,10 @@ def test_rename_and_reject_endpoints(client, fake_llm, draft):
                        headers=OWNER).status_code == 404
 
 
-def test_certify_endpoint(client, fake_llm, draft):
+def test_certify_endpoint(client, draft):
     from living_reports.engine.expressions import parse_expression
 
-    _discover(client, fake_llm, draft)
+    _discover(draft)
     client.post("/api/model/proposals/confirm", json={"ids": None}, headers=OWNER)
     r = client.post("/api/model/metrics/fraud_loss/certify", headers=OWNER)
     assert r.status_code == 422
@@ -150,11 +191,11 @@ def _fixture_export():
     return export_model(model_from_changes(changes))
 
 
-def test_export_endpoint(client, fake_llm, draft):
+def test_export_endpoint(client, draft):
     import yaml
 
     assert client.get("/api/model/export").status_code == 404  # nothing confirmed yet
-    _discover(client, fake_llm, draft)
+    _discover(draft)
     client.post("/api/model/proposals/confirm", json={"ids": None}, headers=OWNER)
     r = client.get("/api/model/export", headers=AUTHOR)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/yaml")
@@ -267,8 +308,8 @@ def test_both_routes_confirm_through_one_helper(demo_client, monkeypatch):
     assert r.status_code == 200 and seen == [p["id"]]
 
 
-def test_the_renamer_cannot_confirm_over_the_api(client, fake_llm, draft):
-    _discover(client, fake_llm, draft)
+def test_the_renamer_cannot_confirm_over_the_api(client, draft):
+    _discover(draft)
     pid = _pid(client, "orders.sales_channel")
     new = client.post(f"/api/model/proposals/{pid}/rename", json={"label": "Channel"},
                       headers=OWNER).json()

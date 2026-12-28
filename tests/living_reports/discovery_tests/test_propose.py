@@ -14,14 +14,14 @@ from living_reports.discovery.draft import (
 from living_reports.discovery.preview import model_from_changes
 from living_reports.discovery.propose import (
     Dropped,
-    draft_catalog,
-    draft_model,
+    part_problem,
     to_changes,
     with_relationship_keys,
+    within_limit,
 )
 from living_reports.engine.paths import join_path
-from living_reports.harness.llm import InvalidModelOutput
-from living_reports.semantic.kinds import RelationshipPayload, SourcePayload
+from living_reports.engine.expressions import parse_expression
+from living_reports.semantic.kinds import MetricBindingPayload, RelationshipPayload, SourcePayload
 from living_reports.sources.base import Catalog, TableInfo
 
 from .conftest import _col
@@ -37,15 +37,6 @@ def registry():
 
 def _change(changes, node_id):
     return next(c for c in changes if c.id == node_id)
-
-
-def test_draft_model_uses_structured_output(fake_llm, catalog, draft):
-    fake_llm.push(draft.model_dump())
-    assert draft_model(catalog, [], "small", "t1") == draft
-    schema = fake_llm.schemas[-1]
-    assert schema["properties"]["datasets"]["items"]["properties"]["name"]["enum"] == [
-        "dealers", "orders"]
-    assert "<catalog>" in fake_llm.prompts[-1]
 
 
 def test_changes_are_in_confirmation_order(catalog, draft, registry):
@@ -243,98 +234,53 @@ def test_a_join_from_the_one_side_is_turned_around():
     assert (join["from_dataset"], join["to_dataset"]) == ("sales", "stores")
 
 
-# Batches ----------------------------------------------------------------------------
+def test_a_ratio_with_an_average_is_dropped(catalog, draft):
+    # "Average order value per shipment" of a real run divided an average by a count.
+    draft.metrics.append(DraftMetric(name="lowest_loss", label="Lowest loss", format="currency",
+                                     agg="min", field="orders.loss_amount"))
+    draft.ratios = [_ratio("rate_per_order", "fraud_rate", "order_count"),
+                    _ratio("orders_per_low", "order_count", "lowest_loss"),
+                    _ratio("loss_per_dealer", "fraud_loss", "dealer_count")]
+    changes, dropped = to_changes(draft, catalog, SourcePayload(name="test"))
+    assert [c.id for c in changes if c.payload.get("ratio")] == ["loss_per_dealer"]
+    assert Dropped(name="rate_per_order", kind="MetricBinding", reason=(
+        "its metric fraud_rate is an average; both parts of a ratio must be a sum or a count")) in dropped
+    assert Dropped(name="orders_per_low", kind="MetricBinding", reason=(
+        "its metric lowest_loss is a minimum; both parts of a ratio must be a sum or a count")) in dropped
 
 
-def _many(n, **rows):
-    return Catalog(source_id="test", dialect="duckdb", taken_at=datetime(2026, 1, 1), tables=[
-        TableInfo(schema_name="main", name=f"t{i:02}", row_count=rows.get(f"t{i:02}", 10),
-                  columns=[_col("amount", "decimal", 5)]) for i in range(n)])
+@pytest.mark.parametrize("sql, kind", [
+    ("SUM(orders.loss_amount)", None),
+    ("COUNT(DISTINCT orders.dealer_id)", None),
+    ("SUM(orders.loss_amount) FILTER (WHERE orders.is_fraud = 1)", None),
+    ("AVG(orders.loss_amount)", "an average"),
+    ("MAX(orders.loss_amount) FILTER (WHERE orders.is_fraud = 1)", "a maximum"),
+    ("MEDIAN(orders.loss_amount)", "another formula"),
+])
+def test_an_expression_is_a_part_of_a_ratio_when_it_is_a_sum_or_a_count(catalog, draft, sql, kind):
+    changes, _ = to_changes(draft, catalog, SourcePayload(name="test"))
+    part = MetricBindingPayload(name="x", label="X", format="number",
+                                expression=parse_expression(
+                                    sql, "orders", model_from_changes(changes)))
+    problem = part_problem("x", part)
+    assert problem is None if kind is None else problem.startswith(f"its metric x is {kind};")
 
 
-def _link(a, b):
-    return RelationshipCandidate(name=f"{a}_{b}", from_dataset=a, to_dataset=b,
-                                 from_columns=["amount"], to_columns=["amount"],
-                                 confidence=0.6, origin="name")
+def test_a_ratio_is_no_part_of_a_ratio():
+    part = MetricBindingPayload(name="x", label="X", format="number",
+                                ratio={"numerator": "a", "denominator": "b"})
+    assert part_problem("x", part).startswith("its metric x is a ratio;")
 
 
-def _reply(*names, metrics=(), ratios=(), relationships=()):
-    return DiscoveryDraft(datasets=[DraftDataset(name=n) for n in names], metrics=list(metrics),
-                          ratios=list(ratios), relationships=list(relationships)).model_dump()
-
-
-def _revenue(table):
-    return DraftMetric(name="revenue", label="Revenue", format="currency", agg="sum",
-                       field=f"{table}.amount")
-
-
-def _names(schema):
-    return schema["properties"]["datasets"]["items"]["properties"]["name"]["enum"]
-
-
-def test_twenty_tables_make_one_call(fake_llm):
-    fake_llm.push(_reply("t00"))
-    draft, dropped = draft_catalog(_many(20), [], "small", "t1", 100)
-    assert len(fake_llm.prompts) == 1 and dropped == []
-    assert [d.name for d in draft.datasets] == ["t00"]
-
-
-def test_joined_tables_share_a_batch(fake_llm):
-    fake_llm.push(_reply("t00"), _reply("t01"))
-    draft_catalog(_many(25), [_link("t03", "t24")], "small", "t1", 100)
-    seen = [set(_names(s)) for s in fake_llm.schemas]
-    assert [len(s) for s in seen] == [20, 5]
-    assert any({"t03", "t24"} <= s for s in seen)
-
-
-def test_a_large_group_is_split_and_its_cut_joins_come_from_the_candidates(fake_llm):
-    links = [_link("t00", f"t{i:02}") for i in range(1, 25)]
-    fake_llm.push(_reply("t00", "t01"), _reply("t20", "t21"))
-    draft, _ = draft_catalog(_many(25), links, "small", "t1", 100)
-    assert [len(_names(s)) for s in fake_llm.schemas] == [20, 5]
-    # t22 was not chosen, and t00_t01 was in one batch, where the model left it out.
-    assert [r.name for r in draft.relationships] == ["t00_t20", "t00_t21"]
-
-
-def test_equal_names_in_two_batches_are_told_apart(fake_llm):
-    def orders(table):
-        return DraftMetric(name="orders", label="Orders", format="count", agg="count", dataset=table)
-
-    share = [_ratio("average", "revenue", "orders")]
-    fake_llm.push(_reply("t00", metrics=[_revenue("t00"), orders("t00")], ratios=share),
-                  _reply("t20", metrics=[_revenue("t20"), orders("t20")], ratios=share))
-    draft, _ = draft_catalog(_many(25), [], "small", "t1", 100)
-    assert [(m.name, m.label) for m in draft.metrics] == [
-        ("revenue", "Revenue"), ("orders", "Orders"),
-        ("revenue_t20", "Revenue (t20)"), ("orders_t20", "Orders (t20)")]
-    assert [(r.name, r.numerator, r.denominator) for r in draft.ratios] == [
-        ("average", "revenue", "orders"), ("average_t20", "revenue_t20", "orders_t20")]
-
-
-def test_tables_past_the_limit_are_listed(fake_llm):
-    fake_llm.push(_reply("t00"))
-    _, dropped = draft_catalog(_many(5, t03=99), [_link("t01", "t04")], "small", "t1", 3)
-    assert _names(fake_llm.schemas[0]) == ["t01", "t03", "t04"]
+def test_the_limit_keeps_joined_tables_then_larger_ones():
+    tables = [TableInfo(schema_name="main", name=f"t{i}", row_count=99 if i == 3 else 10,
+                        columns=[_col("amount", "decimal", 5)]) for i in range(5)]
+    link = RelationshipCandidate(name="l", from_dataset="t1", to_dataset="t4",
+                                 from_columns=["amount"], to_columns=["amount"], confidence=0.6,
+                                 origin="name")
+    kept, dropped = within_limit(tables, [link], 3)
+    assert [t.name for t in kept] == ["t1", "t4", "t3"]
     assert dropped == [Dropped(name=n, kind="Dataset",
                                reason="not read: LR_DISCOVERY_MAX_TABLES is 3 tables")
-                       for n in ("t00", "t02")]
-
-
-def test_a_failed_batch_keeps_the_other_batches(fake_llm):
-    fake_llm.push("no", "no", "no", _reply("t20"))
-    draft, dropped = draft_catalog(_many(25), [], "small", "t1", 100)
-    assert [d.name for d in draft.datasets] == ["t20"]
-    assert [d.name for d in dropped] == [f"t{i:02}" for i in range(20)]
-    assert dropped[0].reason == "the model gave no valid draft for this group of tables"
-
-
-def test_all_batches_failed_raises(fake_llm):
-    fake_llm.push(*["no"] * 6)
-    with pytest.raises(InvalidModelOutput):
-        draft_catalog(_many(25), [], "small", "t1", 100)
-
-
-def test_the_prompt_forbids_a_target(fake_llm, catalog, draft):
-    fake_llm.push(draft.model_dump())
-    draft_model(catalog, [], "small", "t1")
-    assert "Never propose a target" in fake_llm.prompts[-1]
+                       for n in ("t0", "t2")]
+    assert within_limit(tables, [], 5)[1] == []

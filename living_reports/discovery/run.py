@@ -1,4 +1,8 @@
-"""A discovery run: introspect, draft, probe, and propose. Nothing is confirmed here."""
+"""A discovery run: introspect, measure, draft, probe, and propose. Nothing is confirmed here.
+
+Code makes the draft from keys, values, types and names. A model, when there is one, only
+improves the words and suggests ratios and joins (``discovery.improve``).
+"""
 import json
 import uuid
 from datetime import datetime
@@ -8,20 +12,37 @@ from pydantic import BaseModel
 from folio_graph import GraphError, NodeChange, Proposal
 from living_reports.config import get_settings
 from living_reports.context import memory
+from living_reports.discovery.answers import known
 from living_reports.discovery.candidates import relationship_candidates
 from living_reports.discovery.draft import DiscoveryDraft, dataset_tables
-from living_reports.discovery.merge import align, change_key, merge, rejected_payloads
+from living_reports.discovery.improve import Added, added_words, improve
+from living_reports.discovery.merge import (
+    align,
+    change_key,
+    merge,
+    rejected_changes,
+    rejected_payloads,
+    same_thing,
+)
 from living_reports.discovery.preview import model_from_changes
-from living_reports.discovery.probe import Probe, duplicate_keys, measure_keys, probe_changes
+from living_reports.discovery.probe import (
+    Probe,
+    choose_joins,
+    duplicate_keys,
+    join_options,
+    measure_keys,
+    probe_changes,
+)
 from living_reports.discovery.propose import (
     Dropped,
     JoinEnds,
-    draft_catalog,
     join_ends,
     to_changes,
-    with_left_out_joins,
     with_relationship_keys,
+    within_limit,
 )
+from living_reports.discovery.rules import rule_draft
+from living_reports.discovery.words import UnknownWord, load_words
 from living_reports.engine.paths import moved_paths
 from living_reports.reports.lineage import MACHINES, SYSTEM, proposers_of, record
 from living_reports.semantic.kinds import DatasetPayload, RelationshipPayload, SourcePayload
@@ -46,6 +67,10 @@ class DiscoveryRun(BaseModel):
     kept: list[str] = []
     # Items not proposed because a person rejected the same item before.
     rejected_before: list[str] = []
+    # One sentence for a person about the run, such as "Names were not improved: ...".
+    note: str = ""
+    # Words of numeric columns that Folio does not know, so these columns have no metric.
+    unknown_words: list[UnknownWord] = []
 
 
 class ProposalView(BaseModel):
@@ -72,8 +97,8 @@ def discover(
 ) -> DiscoveryRun:
     """Propose a mapping layer for ``source_id``. ``ctx`` is an ``AskContext``.
 
-    The model drafts from the catalog unless ``draft`` is given. ``ModelUnavailable`` and
-    ``InvalidModelOutput`` reach the caller.
+    Code drafts from the catalog unless ``draft`` is given, and a model improves the words.
+    A model that is absent or fails is no error: the draft of the code is proposed.
     """
     source = source_for(source_id)
     catalog = fresh_catalog(source)
@@ -82,17 +107,53 @@ def discover(
     live = ctx.store.graph.slice()
     joins = [RelationshipPayload(**n.payload) for n in live.nodes("Relationship")]
     skipped: list[Dropped] = []
-    added: set[JoinEnds] = set()
+    unknown: list[UnknownWord] = []
+    also: dict[JoinEnds, list[str]] = {}
+    suggested: set[JoinEnds] = set()
+    added: dict[str, Added] = {}
+    barred: dict[JoinEnds, str] = {}
+    note = ""
     if draft is None:
+        words = load_words(known(ctx.store))
         catalog = measure_keys(catalog, source)
-        candidates = relationship_candidates(catalog)
-        draft, skipped = draft_catalog(catalog, candidates, ctx.tier, ctx.turn_id,
-                                       get_settings().discovery_max_tables)
-        draft, added = with_left_out_joins(draft, candidates, joins)
+        candidates = relationship_candidates(catalog, words)
+        kept, skipped = within_limit(list(dataset_tables(catalog).values()), candidates,
+                                     get_settings().discovery_max_tables)
+        names = {t.name for t in kept}
+        catalog = catalog.model_copy(update={"tables": kept})
+        candidates = [c for c in candidates if {c.from_dataset, c.to_dataset} <= names]
+        named = _live_names(catalog, source_id, live)
+
+        def ends_of(c) -> JoinEnds:
+            return named.get(c.from_dataset, c.from_dataset), named.get(
+                c.to_dataset, c.to_dataset), *join_ends(c)[2:]
+
+        if not include_rejected:
+            datasets = {named.get(n, n) for n in names}
+            barred = {e: i for e, i in _rejected_joins(ctx.store, live).items()
+                      if {e[0], e[1]} <= datasets}
+        chosen = choose_joins(
+            catalog, [c for c in candidates if ends_of(c) not in barred], source)
+        # A rejected join whose column has no other table stays in the draft, so the column stays
+        # an identifier. ``propose_changes`` leaves the join out.
+        joined = {(c.from_dataset, x) for c in chosen for x in c.from_columns}
+        chosen += [c for c in candidates if ends_of(c) in barred
+                   and not joined & {(c.from_dataset, x) for x in c.from_columns}]
+        also = {join_ends(c): c.also for c in chosen if c.also}
+        coded, unknown = rule_draft(catalog, chosen, words)
+        options = {k: [c for c in v if ends_of(c) not in barred]
+                   for k, v in join_options(catalog, chosen, words, source).items()}
+        draft, suggested, note = improve(coded, catalog, options, ctx.tier, ctx.turn_id)
+        added = added_words(coded, draft)
     payload = SourcePayload(
         name=source_id, dialect=source.dialect, supports_as_of=source.supports_as_of
     )
     changes, dropped = to_changes(draft, catalog, payload, joins)
+    # The marks go with the id of a change, because ``align`` can give its datasets other names.
+    ends = {c.id: join_ends(RelationshipPayload(**c.payload))
+            for c in changes if c.kind == "Relationship"}
+    notes = {i: f"These tables also hold the values: {', '.join(also[e])}."
+             for i, e in ends.items() if e in also}
     # A ratio names no dataset, so one whose metric belongs to another source is found here.
     changes, foreign = _keep_to_source(changes, source_id, live)
     gone = {d.name for d in foreign}
@@ -102,7 +163,30 @@ def discover(
                 for k, part in lost.items()]
     return propose_changes([c for c in changes if c.id not in lost], source_id, ctx, by=by,
                            reason_prefix="discovery", dropped=[*skipped, *dropped, *foreign],
-                           include_rejected=include_rejected, by_code=added)
+                           include_rejected=include_rejected, notes=notes, added=added,
+                           suggested={i for i, e in ends.items() if e in suggested},
+                           barred=barred, run_note=note, unknown=unknown)
+
+
+def _live_names(catalog: Catalog, source_id: str, live) -> dict[str, str]:
+    """The name of each table of the catalog in the live model, when it is there."""
+    by_table = {n.payload["table"]: n.id for n in live.nodes("Dataset")
+                if n.payload["source_id"] == source_id}
+    return {t.name: by_table[t.table] for t in catalog.tables if t.table in by_table}
+
+
+def _rejected_joins(store: Store, live) -> dict[JoinEnds, str]:
+    """The joins that a person rejected, by their ends, with their ids. A join that is live or
+    pending again is not one of them."""
+    def ends(p: dict) -> JoinEnds:
+        return join_ends(RelationshipPayload(**p))
+
+    back = {ends(n.payload) for n in live.nodes("Relationship")}
+    back |= {ends(p.change.payload) for ps in _pending_changes(store).values() for p in ps
+             if p.change.kind == "Relationship"}
+    return {e: c.id for c in rejected_changes(store.graph)
+            if isinstance(c, NodeChange) and c.kind == "Relationship"
+            and (e := ends(c.payload)) not in back}
 
 
 def propose_changes(
@@ -116,16 +200,22 @@ def propose_changes(
     note: str = "",
     unstated: dict[str, set[str]] | None = None,
     include_rejected: bool = False,
-    by_code: set[JoinEnds] | None = None,
+    notes: dict[str, str] | None = None,
+    added: dict[str, Added] | None = None,
+    suggested: set[str] | None = None,
+    barred: dict[JoinEnds, str] | None = None,
+    run_note: str = "",
+    unknown: list[UnknownWord] | None = None,
 ) -> DiscoveryRun:
     """Probe ``changes`` on the source, drop the failures, and propose the rest.
 
     Each change is merged with the live node first, so a confirmed meaning stays (see
     ``discovery.merge``). ``unstated`` is for a document: the keys that it does not state, by
     change id. A change that alters nothing, or that a pending proposal already holds, is
-    skipped, and so is one that a person rejected before. ``by_code`` holds the joins that the
-    model left out: a poor match is not reported, because nobody asked for that join. One transaction writes the
-    proposals, probes, and the run.
+    skipped, and so is one that a person rejected before. By change id: ``notes`` holds a
+    sentence for the probe, ``added`` what a model added to a metric, and ``suggested`` the joins
+    that a model picked. ``barred`` holds the ends of joins that a person rejected. One
+    transaction writes the proposals, probes, and the run.
     """
     # findings imports discovery.merge, so this import waits for a call.
     from living_reports.context.findings import modeled_columns
@@ -136,11 +226,15 @@ def propose_changes(
     live = fg.slice()
     changes, foreign = _keep_to_source(changes, source_id, live)
     dropped = [*(dropped or []), *foreign]
-    if unstated is None:
-        changes, twins = align(changes, live)
-        dropped += [Dropped(name=i, kind=k, reason=why) for i, k, why in twins]
     registry = fg.graph.registry
     pending = _pending_changes(store)
+    notes, added, suggested = notes or {}, added or {}, suggested or set()
+    if unstated is None:
+        changes, twins, renamed = align(changes, live, _names_to_keep(store, pending, live))
+        dropped += [Dropped(name=i, kind=k, reason=why) for i, k, why in twins]
+        notes, added = ({renamed[i]: x for i, x in d.items() if i in renamed}
+                        for d in (notes, added))
+        suggested = {renamed[i] for i in suggested if i in renamed}
     merged, kept = [], []
     for c in changes:
         base = _base_payload(c, live, pending, unstated is not None, store)
@@ -164,36 +258,48 @@ def propose_changes(
             changes, live, model_from_changes(changes, known), source, drafted)
         dropped += lost
     claimed = with_relationship_keys(changes)
-    extra = {c.id for c in changes if c.kind == "Relationship"
-             and join_ends(RelationshipPayload(**c.payload)) in (by_code or set())}
-    probes = probe_changes(claimed, model_from_changes(claimed, known), source, extra)
+    notes |= {c.id: text for c in changes if c.id in added and (text := added[c.id].note(c.payload))}
+    probes = probe_changes(claimed, model_from_changes(claimed, known), source, notes, suggested)
     kinds = {c.id: c.kind for c in changes}
     failed = {k: p for k, p in probes.items() if p.status == "fail"}
     dropped = [
         *dropped,
-        *(Dropped(name=k, kind=kinds[k], reason=p.detail) for k, p in failed.items()
-          if k not in extra or p.match is None),
+        *(Dropped(name=k, kind=kinds[k], reason=p.detail) for k, p in failed.items()),
     ]
     final = with_relationship_keys([c for c in changes if c.id not in failed])
     run = DiscoveryRun(
         id=uuid.uuid4().hex[:12], source_id=source_id, started_at=store.now(), by=by,
-        proposal_ids=[], dropped=dropped, skipped=[], kept=kept,
+        proposal_ids=[], dropped=dropped, skipped=[], kept=kept, note=run_note,
+        unknown_words=unknown or [],
     )
     reason = f"{reason_prefix}:{run.id}" + (f" ({note})" if note else "")
     rejected = set() if include_rejected else rejected_payloads(fg)
+    left = dict(barred or {})
+    # Older proposals of a machine for the same join or formula, under names that this draft
+    # does not use.
+    older: dict[tuple, list[Proposal]] = {}
+    if unstated is None:
+        ids = {c.id for c in changes}
+        for p in (p for ps in pending.values() for p in ps if p.change.id not in ids):
+            if (key := same_thing(p.change)) and is_model_proposal(p) \
+                    and set(proposers_of(store, p)) <= {*MACHINES, by}:
+                older.setdefault(key, []).append(p)
     with store.transaction():
         for c in final:
             payload = registry.validate(c)
             node = live.node(c.id)
             change = NodeChange(id=c.id, kind=c.kind, payload=payload)
             held = pending.get(c.id, [])
-            if (node is not None and node.kind == c.kind and node.payload == payload) or any(
-                p.change.payload == payload and _current(p, live) for p in held
-            ):
-                run.skipped.append(c.id)
-                continue
-            if change_key(change) in rejected:
+            same = (node is not None and node.kind == c.kind and node.payload == payload) or any(
+                p.change.payload == payload and _current(p, live) for p in held)
+            ends = join_ends(RelationshipPayload(**payload)) if c.kind == "Relationship" else None
+            if not same and (left.pop(ends, None) or change_key(change) in rejected):
                 run.rejected_before.append(c.id)
+                continue
+            for old in older.pop(same_thing(change), []):
+                fg.reject(old.id, SYSTEM, f"replaced by run {run.id}")
+            if same:
+                run.skipped.append(c.id)
                 continue
             lineage = [by]
             for old in held:
@@ -213,6 +319,7 @@ def propose_changes(
                     "INSERT INTO discovery_probes VALUES (?, ?, ?)",
                     (proposal.id, run.id, probes[c.id].model_dump_json()),
                 )
+        run.rejected_before += [i for i in left.values() if i not in run.rejected_before]
         store.execute(
             "INSERT INTO discovery_runs VALUES (?, ?, ?, ?)",
             (run.id, source_id, store.ts(run.started_at), run.model_dump_json()),
@@ -299,6 +406,16 @@ def _pending_changes(store: Store) -> dict[str, list[Proposal]]:
         if isinstance(p.change, NodeChange):
             out.setdefault(p.change.id, []).append(p)
     return out
+
+
+def _names_to_keep(store: Store, pending: dict[str, list[Proposal]], live) -> list[NodeChange]:
+    """The pending joins and metrics whose names a new draft must use: what a person proposed,
+    edited or renamed, and the metrics that a pending ratio divides."""
+    held = [p for ps in pending.values() for p in ps if is_model_proposal(p) and _current(p, live)]
+    parts = {x for p in held if p.change.kind == "MetricBinding"
+             for x in (p.change.payload.get("ratio") or {}).values()}
+    return [p.change for p in held
+            if p.change.id in parts or set(proposers_of(store, p)) - set(MACHINES)]
 
 
 def _current(p: Proposal, live) -> bool:

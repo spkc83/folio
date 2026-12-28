@@ -30,6 +30,8 @@ _MISSING = re.compile(r"refers to (.+?), which is not in the graph")
 class ConfirmResult(BaseModel):
     confirmed: list[str]
     failed: list[tuple[str, str]]
+    # Joins that a model suggested. "Confirm all" leaves them pending for a person to decide.
+    left_out: list[str] = []
 
 
 def _why(error: GraphError) -> str:
@@ -49,21 +51,33 @@ def _context(p: Proposal, by: str, store: Store):
     return AskContext(store=store, reports=ReportStore(store), source_id=source_id, user=by)
 
 
+def _suggested(store: Store) -> set[str]:
+    """The proposals whose probe says that a model suggested the join."""
+    return {pid for pid, in store.rows(
+        "SELECT proposal_id FROM discovery_probes WHERE json_extract(payload, '$.suggested')")}
+
+
 def confirm_proposals(ids: list[str] | None, by: str, store: Store) -> ConfirmResult:
     """Confirm ``ids`` (``None``: every pending discovery or import proposal) in kind order.
 
+    ``None`` leaves out the joins that a model suggested: only their ids confirm them.
     Each proposal has its own transaction; a failure rolls back only that one. The caller
     checks the owner role.
     """
     fg = store.graph
     if ids is None:
-        chosen = [p for p in fg.pending() if is_model_proposal(p)]
+        pending = [p for p in fg.pending() if is_model_proposal(p)]
+        suggested = _suggested(store)
+        chosen = [p for p in pending if p.id not in suggested]
+        left_out = [p.id for p in pending if p.id in suggested]
         missing: list[str] = []
     else:
         found = {pid: fg.proposal(pid) for pid in dict.fromkeys(ids)}
         chosen = [p for p in found.values() if p is not None]
         missing = [pid for pid, p in found.items() if p is None]
-    result = ConfirmResult(confirmed=[], failed=[(pid, NO_SUCH) for pid in missing])
+        left_out = []
+    result = ConfirmResult(confirmed=[], failed=[(pid, NO_SUCH) for pid in missing],
+                           left_out=left_out)
     todo = sorted(chosen, key=order_key)
     # This order puts every endpoint first, except a ratio of another ratio: one more pass confirms what waited on an item confirmed in this call.
     while todo:

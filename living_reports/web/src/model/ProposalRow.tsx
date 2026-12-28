@@ -37,7 +37,12 @@ export function ProposalRow({ view, owner }: { view: ProposalView; owner: boolea
   return (
     <tr>
       <td><code>{view.node_id}</code></td>
-      <td>{view.summary}</td>
+      <td>
+        {view.summary}
+        {view.probe?.suggested && (
+          <p className="meta"><span className="tag">Suggested by the model</span> Check this join. “Confirm all” leaves it out.</p>
+        )}
+      </td>
       <td><ProbeResult probe={view.probe} /></td>
       <td className="actions">
         {mode === "idle" && (

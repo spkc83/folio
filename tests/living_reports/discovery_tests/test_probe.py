@@ -14,7 +14,15 @@ from living_reports.discovery.probe import (
 )
 from living_reports.discovery.propose import to_changes, with_relationship_keys
 from living_reports.engine.check import parse_select
-from living_reports.semantic.kinds import FilterSpec, RelationshipPayload, SourcePayload
+from living_reports.engine.expressions import parse_expression
+from living_reports.semantic.kinds import (
+    FilterSpec,
+    Measure,
+    MetricBindingPayload,
+    Ratio,
+    RelationshipPayload,
+    SourcePayload,
+)
 from living_reports.sources import DuckDBSource, SourceTimeout, TableInfo
 
 REL = RelationshipPayload(name="orders_dealer", from_dataset="orders", to_dataset="dealers",
@@ -198,7 +206,8 @@ def test_exact_counts_find_undeclared_keys(tmp_path, monkeypatch):
     real = src.run
     monkeypatch.setattr(src, "run", lambda sql, *a, **kw: (seen.append((sql, kw)), real(sql, *a, **kw))[1])
     assert _keys(src) == {"t.a"}
-    assert len(seen) == 1 and seen[0][1] == {"limit": 1, "timeout_s": 20}
+    # One statement for the keys and one for the flags; the empty table has none.
+    assert len(seen) == 2 and all(kw == {"limit": 1, "timeout_s": 20} for _, kw in seen)
     assert 'COUNT(DISTINCT "a")' in seen[0][0] and '"d"' not in seen[0][0]
     # The source keeps its own catalog as it read it.
     assert src.introspect().table("main.t").column("a").unique is None
@@ -260,3 +269,227 @@ def test_probe_sql_goes_through_the_read_only_check(draft, source, bad):
     m2 = m.model_copy(update={"datasets": [ds, m.dataset("orders")]})
     p = probe_relationship(REL, m2, source)
     assert p.status == "fail"
+
+
+def _measured(tmp_path, monkeypatch=None, fail=None, **tables):
+    path = tmp_path / "m.duckdb"
+    with duckdb.connect(str(path)) as conn:
+        for name, sql in tables.items():
+            conn.execute(f"CREATE TABLE {name} AS {sql}")
+    src = DuckDBSource("test", path)
+    catalog = src.introspect()
+    if fail:
+        real = src.run
+
+        def run(sql, *a, **kw):
+            if fail in sql:
+                raise SourceTimeout("test", 20)
+            return real(sql, *a, **kw)
+
+        monkeypatch.setattr(src, "run", run)
+    return {t.name: t for t in measure_keys(catalog, src).tables}
+
+
+def test_a_flag_has_only_zeros_and_ones_and_both(tmp_path):
+    t = _measured(tmp_path, t="""
+        SELECT r % 2 AS i, (r % 2)::DOUBLE AS d, (r % 2)::DECIMAL(4, 2) AS n,
+               CASE WHEN r % 3 > 0 THEN r % 2 END AS with_null, 1 AS only_one, 0 AS only_zero,
+               r % 3 AS three, (r % 2) / 2 AS half, r % 2 - 1 AS negative, (r % 2)::VARCHAR AS text,
+               r % 2 = 1 AS yes, r AS key
+        FROM range(300) x(r)""")["t"]
+    assert {c.name for c in t.columns if c.flag} == {"i", "d", "n", "with_null"}
+    assert all(c.flag is False for c in t.columns if not c.flag)
+
+
+def test_the_engines_cannot_average_a_boolean():
+    # When this fails, a boolean can be a flag.
+    with pytest.raises(duckdb.BinderException):
+        duckdb.sql("SELECT avg(b) FROM (VALUES (true)) t(b)")
+
+
+def test_a_flag_that_cannot_be_counted_is_not_measured(tmp_path, monkeypatch):
+    t = _measured(tmp_path, monkeypatch, fail="CASE",
+                  t="SELECT r AS id, r % 2 AS late FROM range(300) x(r)")["t"]
+    assert t.column("late").flag is None and t.column("id").unique
+
+
+STAFF = "SELECT e AS employee_id, {} AS month, 100 AS salary FROM range(50) a(e), range(12) b(m)"
+MONTH = "DATE '2024-01-01' + INTERVAL (m) MONTH"
+
+
+@pytest.mark.parametrize("sql, snapshot", [
+    (STAFF.format(f"({MONTH})::DATE"), ["employee_id", "month"]),
+    # A month as a timestamp, and a load that stamps each row with its own second.
+    (STAFF.format(f"({MONTH})::TIMESTAMP"), ["employee_id", "month"]),
+    (STAFF.format(f"({MONTH})::TIMESTAMP + INTERVAL (e) SECOND"), ["employee_id", "month"]),
+    # Two thirds of the pairs exist; then one third.
+    (STAFF.format(f"({MONTH})::DATE") + " WHERE (e + m) % 3 > 0", ["employee_id", "month"]),
+    (STAFF.format(f"({MONTH})::DATE") + " WHERE (e + m) % 3 = 0", []),
+    # A pair that repeats.
+    (STAFF.format(f"({MONTH})::DATE") + " UNION ALL SELECT 1, DATE '2024-01-01', 100", []),
+])
+def test_a_snapshot_table_holds_each_identifier_on_each_date(tmp_path, sql, snapshot):
+    assert _measured(tmp_path, t=sql)["t"].snapshot == snapshot
+
+
+@pytest.mark.parametrize("sql", [
+    # The identifier is unique by itself: one row for each customer.
+    "SELECT r AS customer_id, DATE '2024-01-01' + (r % 9)::INT AS joined FROM range(300) x(r)",
+    # Two stores, and a time that is almost never the same: the density is 0.5 by chance.
+    "SELECT r % 2 AS store_id, TIMESTAMP '2024-01-01' + INTERVAL (r) HOUR AS sold_at "
+    "FROM range(300) x(r)",
+    # Two load dates, and customers that almost never repeat.
+    "SELECT r AS customer_id, DATE '2024-01-01' + (r % 2)::INT AS loaded FROM range(300) x(r) "
+    "UNION ALL SELECT 0, DATE '2024-01-02'",
+    # No column is named like an identifier.
+    "SELECT e AS size, DATE '2024-01-01' + m::INT AS day FROM range(50) a(e), range(12) b(m)",
+])
+def test_events_and_plain_tables_are_no_snapshot(tmp_path, sql):
+    assert _measured(tmp_path, t=sql)["t"].snapshot == []
+
+
+def test_the_measurements_render_for_postgres():
+    from sqlglot import exp
+
+    from living_reports.discovery.probe import _measure_sql, _pair_sql
+
+    table = TableInfo(schema_name="Sales Data", name="order", columns=[])
+    day = exp.cast(exp.column("At", quoted=True), "date")
+    sql = _measure_sql(table, ["Late"], ["Net"], ["Id"], [day], "postgres")
+    assert sql == (
+        'SELECT COUNT(*) AS n0, COUNT(CASE WHEN "Late" = 0 THEN 1 END) AS n1, '
+        'COUNT(CASE WHEN "Late" = 1 THEN 1 END) AS n2, COUNT("Late") AS n3, '
+        'MIN("Net") AS n4, MAX("Net") AS n5, '
+        'COUNT(DISTINCT "Id") AS n6, COUNT(DISTINCT CAST("At" AS DATE)) AS n7 '
+        'FROM "Sales Data"."order"')
+    assert _pair_sql(table, [("Id", day)], "postgres") == (
+        'SELECT COUNT(DISTINCT ("Id", CAST("At" AS DATE))) AS p0 FROM "Sales Data"."order"')
+
+
+def test_a_note_and_a_suggestion_are_on_the_probe(draft, source):
+    changes, m = _model(draft, source)
+    plain = probe_changes(changes, m, source)["orders_dealer"]
+    probe = probe_changes(changes, m, source, {"orders_dealer": "Also: shops."},
+                          {"orders_dealer"})["orders_dealer"]
+    assert plain.suggested is False and probe.suggested is True
+    assert probe.detail == f"{plain.detail}. Also: shops."
+
+
+def _metric_change(name, certified=True, **form):
+    return NodeChange(id=name, kind="MetricBinding", payload=MetricBindingPayload(
+        name=name, label=name, format="number", certified=certified, **form
+    ).model_dump(mode="json"))
+
+
+def _over(numerator, denominator):
+    return {"ratio": Ratio(numerator=numerator, denominator=denominator)}
+
+
+def _probe_more(draft, source, monkeypatch, *more):
+    """The probes of the draft with ``more`` metrics, and the statements that ran."""
+    changes = [*_model(draft, source)[0], *more]
+    seen, real = [], source.run
+    monkeypatch.setattr(source, "run", lambda sql, *a, **kw: (seen.append(sql), real(sql, *a, **kw))[1])
+    return probe_changes(changes, model_from_changes(changes), source), seen
+
+
+def test_a_ratio_of_an_average_fails_with_no_statement(draft, source, monkeypatch):
+    plain, seen = _probe_more(draft, source, monkeypatch)
+    before = len(seen)
+    probes, seen = _probe_more(draft, source, monkeypatch,
+                               _metric_change("odd", **_over("fraud_rate", "order_count")))
+    p = probes.pop("odd")
+    assert (p.status, p.value, p.sql, p.detail) == (
+        "fail", None, "", "its metric fraud_rate is an average; both parts of a ratio must be a "
+                          "sum or a count")
+    assert probes == plain and len(seen) == before
+
+
+def test_a_ratio_of_two_sums_passes(draft, source, monkeypatch):
+    total = _metric_change("total", measure=Measure(agg="sum", field="orders.loss_amount"))
+    probes, _ = _probe_more(draft, source, monkeypatch, total,
+                            _metric_change("share", **_over("fraud_loss", "total")))
+    assert probes["share"].status == "pass" and probes["share"].value
+
+
+def test_a_ratio_of_a_ratio_fails(draft, source, monkeypatch):
+    probes, _ = _probe_more(draft, source, monkeypatch,
+                            _metric_change("each", **_over("fraud_loss", "order_count")),
+                            _metric_change("twice", **_over("each", "order_count")))
+    assert probes["each"].status == "pass"
+    assert probes["twice"].status == "fail"
+    assert probes["twice"].detail.startswith("its metric each is a ratio;")
+
+
+def test_a_ratio_over_a_live_average_fails(draft, source):
+    changes, m = _model(draft, source)
+    ratio = _metric_change("odd", **_over("fraud_rate", "order_count"))
+    p = probe_changes([ratio], model_from_changes([ratio], m), source)["odd"]
+    assert p.status == "fail" and "fraud_rate is an average" in p.detail
+
+
+def test_an_uncertified_ratio_of_two_sum_expressions_passes(draft, source, monkeypatch):
+    model = _model(draft, source)[1]
+    a, b = (_metric_change(n, certified=False, expression=parse_expression(sql, "orders", model))
+            for n, sql in (("lost", "SUM(orders.loss_amount)"),
+                           ("doubled", "SUM(orders.loss_amount * 2)")))
+    probes, _ = _probe_more(draft, source, monkeypatch, a, b,
+                            _metric_change("half", certified=False, **_over("lost", "doubled")))
+    assert (probes["half"].status, probes["half"].value) == ("pass", "0.5"), probes["half"].detail
+
+
+NUMBERS = ("SELECT r AS id, r % 2 AS late, (r % 5) / 4 AS share, (r % 7)::DECIMAL(6, 2) AS net, "
+           "NULL::INTEGER AS nothing, 'x' || r AS text FROM range(300) x(r)")
+
+
+def _no_ranges(tmp_path, monkeypatch):
+    """A source whose catalog has no minimum and maximum, as Postgres gives it, the ranges that
+    DuckDB gives for the same table, and the statements that ran."""
+    path = tmp_path / "n.duckdb"
+    with duckdb.connect(str(path)) as conn:
+        conn.execute(f"CREATE TABLE t AS {NUMBERS}")
+    src = DuckDBSource("test", path)
+    catalog = src.introspect().model_copy(deep=True)
+    ranges = {c.name: (c.min, c.max) for c in catalog.tables[0].columns}
+    for c in catalog.tables[0].columns:
+        c.min = c.max = None
+    seen, real = [], src.run
+    monkeypatch.setattr(src, "run", lambda sql, *a, **kw: (seen.append(sql), real(sql, *a, **kw))[1])
+    return src, catalog, ranges, seen
+
+
+def test_a_missing_range_is_measured_with_the_flags(tmp_path, monkeypatch):
+    src, catalog, ranges, seen = _no_ranges(tmp_path, monkeypatch)
+    [t] = measure_keys(catalog, src).tables
+    for name in ("id", "late", "share", "net"):
+        c = t.column(name)
+        assert (float(c.min), float(c.max)) == tuple(map(float, ranges[name])), name
+    assert t.column("late").flag and t.column("share").flag is False
+    assert all(t.column(n).min is None and t.column(n).max is None for n in ("nothing", "text"))
+    assert len([sql for sql in seen if "MIN(" in sql]) == 1 and len(seen) == 2
+
+
+def test_a_range_of_the_catalog_is_not_measured_again(tmp_path, monkeypatch):
+    src, catalog, ranges, seen = _no_ranges(tmp_path, monkeypatch)
+    for c in catalog.tables[0].columns:
+        c.min, c.max = ranges[c.name]
+    catalog.tables[0].columns = [c for c in catalog.tables[0].columns if c.name != "nothing"]
+    [t] = measure_keys(catalog, src).tables
+    assert {c.name: (c.min, c.max) for c in t.columns} == {
+        k: v for k, v in ranges.items() if k != "nothing"}
+    assert not any("MIN(" in sql for sql in seen)
+
+
+def test_a_range_that_cannot_be_measured_stays_empty(tmp_path, monkeypatch):
+    src, catalog, _, _ = _no_ranges(tmp_path, monkeypatch)
+    real = src.run
+
+    def slow(sql, *a, **kw):
+        if "MIN(" in sql:
+            raise SourceTimeout("test", 20)
+        return real(sql, *a, **kw)
+
+    monkeypatch.setattr(src, "run", slow)
+    [t] = measure_keys(catalog, src).tables
+    assert all(c.min is None and c.max is None for c in t.columns)
+    assert t.column("id").unique and t.column("late").flag is None

@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Discovery works without a model. Code makes the draft from keys, values, types, and names, and the same database gives the same draft. A model is an optional second step for names, ratios, and join suggestions.
+- Each column gets at most one join, to the smallest key that holds its values. A table that holds fewer of the values does not win over a table that the column names. Before, a column could get a join to each table with the same key.
+- Both parts of a ratio must be a sum or a count. This rule also holds for an imported ratio.
 - The model writes each narrative as one or two connected paragraphs in its own words. Before, code wrote each finding word, and a section read as a list of short facts.
 - A second model call checks each sentence against the findings. Only the sentences that fail go back to the writer. **The words are now probable, not proven.** The numbers are still written by code.
 - Members that miss the same target are one finding: "2 of the 5 categories missed the gross margin target of 35.00%: ...".
@@ -12,6 +15,11 @@
 
 ### Added
 
+- The model page lists the words of column names that Folio does not know. An owner says what a word measures, and the next run uses the answer.
+- Snapshot tables get averages: Folio does not add the salary of each month. Only money that adds up over the dates, such as revenue or cost, gets a total.
+- A join that the model suggested has a mark, and **Confirm all** leaves it out.
+- The probe of a metric says which names and which better direction the model added. A label that adds or leaves out a subject word becomes a synonym.
+- After you reject a join, the next discovery run can propose the next table that holds the values.
 - `LR_VERIFY_MODEL` sets the model that checks the sentences. The default is `LR_SMALL_MODEL`.
 - `LR_PROMPT_CACHE`: Folio marks the part of a prompt that it sends again, so that a hosted model reads it at a lower price. The cost of a turn now includes the cache prices.
 - `LR_VERIFY_CHANGED_ONLY`: a second check of a section asks only about the sentences that have no verdict yet.

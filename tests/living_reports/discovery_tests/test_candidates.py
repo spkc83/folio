@@ -127,3 +127,86 @@ def test_a_one_word_key_is_no_suffix(catalog, key, column):
 ])
 def test_join_role(columns, dataset, keys, role):
     assert join_role(columns, dataset, keys) == role
+
+
+def _ends(found):
+    return [(c.from_dataset, *c.from_columns, c.to_dataset, *c.to_columns) for c in found]
+
+
+def test_camel_case_names_match_by_their_words(catalog):
+    catalog.tables = [_sales("ShipStoreID", "store_id"), _stores("StoreID")]
+    found = relationship_candidates(catalog)
+    assert [(c.from_columns, c.to_columns, c.confidence) for c in found] == [
+        (["store_id"], ["StoreID"], 0.6), (["ShipStoreID"], ["StoreID"], 0.4)]
+
+
+@pytest.mark.parametrize("column, confidence", [
+    ("store_id", 0.6), ("StoreID", 0.6), ("ship_store_id", 0.4)])
+def test_a_column_that_names_a_table_points_at_its_key(catalog, column, confidence):
+    catalog.tables = [_sales(column), _stores("entity_id")]
+    found = relationship_candidates(catalog)
+    assert _ends(found) == [("sales", column, "stores", "entity_id")]
+    assert found[0].confidence == confidence and found[0].origin == "name"
+
+
+def test_a_column_names_the_longest_table_name(catalog):
+    def table(name):
+        return TableInfo(schema_name="main", name=name, row_count=9, primary_key=["entity_id"],
+                         columns=[_col("entity_id", "string", 9)])
+
+    catalog.tables = [_sales("sales_order_id"), table("order"), table("sales_order")]
+    # The two tables share a key, so they are candidates for each other too.
+    assert [e for e in _ends(relationship_candidates(catalog)) if e[0] == "sales"] == [
+        ("sales", "sales_order_id", "sales_order", "entity_id")]
+
+
+def test_a_plural_in_ies_or_es_names_its_table(catalog):
+    tables = [TableInfo(schema_name="main", name=n, row_count=9, primary_key=["code_id"],
+                        columns=[_col("code_id", "string", 9)]) for n in ("categories", "boxes")]
+    catalog.tables = [_sales("category_id", "box_id"), *tables]
+    assert {e[:3] for e in _ends(relationship_candidates(catalog)) if e[0] == "sales"} == {
+        ("sales", "category_id", "categories"), ("sales", "box_id", "boxes")}
+
+
+def test_technical_words_are_no_candidate(catalog):
+    catalog.tables = [_sales("seq_no", "row_number"), _stores("seq_no"), _stores("row_number")]
+    catalog.tables[2].name = "rows"
+    assert relationship_candidates(catalog) == []
+
+
+def test_columns_that_cannot_be_compared_are_no_candidate(catalog):
+    catalog.tables = [_sales("store_id"), _stores()]
+    catalog.tables[0].columns[0].type = "integer"
+    assert relationship_candidates(catalog) == []
+
+
+def test_a_column_of_a_declared_key_gets_no_name_match(catalog):
+    from living_reports.sources.base import ForeignKey
+
+    units = TableInfo(schema_name="main", name="units", row_count=9, primary_key=["org_id", "unit"],
+                      columns=[_col("org_id", "string", 3), _col("unit", "string", 3)])
+    orgs = _stores("org_id").model_copy(update={"name": "orgs"})
+    sales = _sales("org_id", "unit")
+    sales.foreign_keys = [ForeignKey(columns=["org_id", "unit"], to_table="main.units",
+                                     to_columns=["org_id", "unit"])]
+    catalog.tables = [sales, units, orgs]
+    assert _ends(relationship_candidates(catalog)) == [
+        ("sales", "org_id", "unit", "units", "org_id", "unit"),
+        ("units", "org_id", "orgs", "org_id")]
+
+
+def test_each_candidate_has_a_name_of_its_own(catalog):
+    stores = _stores("store_id")
+    stores.columns.append(_col("old_store_id", "string", 9, unique=True))
+    catalog.tables = [_sales("store_id", "old_store_id", "ship_store_id"), stores]
+    names = [c.name for c in relationship_candidates(catalog)]
+    assert len(names) > 3 and len(names) == len(set(names))
+
+
+@pytest.mark.parametrize("column, dataset, key, role", [
+    ("vendor_id", "vendor", "entity_id", None),
+    ("ship_vendor_id", "vendor", "entity_id", "ship"),
+    ("ShipStoreID", "Stores", "StoreID", "ship"),
+])
+def test_join_role_reads_words_and_table_names(column, dataset, key, role):
+    assert join_role([column], dataset, [key]) == role

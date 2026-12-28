@@ -16,8 +16,7 @@ from living_reports.discovery.draft import (
     DraftRelationship,
 )
 from living_reports.discovery.merge import merge
-from living_reports.discovery.probe import measure_keys
-from living_reports.discovery.propose import with_left_out_joins
+from living_reports.discovery.probe import choose_joins, measure_keys
 from living_reports.discovery.candidates import relationship_candidates
 from living_reports.discovery.run import discover, list_pending
 from living_reports.reports.changes import confirm_proposal, open_changes, reject_proposal
@@ -259,17 +258,16 @@ def test_every_unique_column_is_measured(path):
     source.close()
 
 
-def test_both_directions_of_a_shared_key_are_tried(tmp_path):
+def test_a_shared_key_joins_the_smaller_table_to_the_larger_one(tmp_path):
     from living_reports.sources import DuckDBSource
 
     with duckdb.connect(str(tmp_path / "k.duckdb")) as conn:
         conn.execute("CREATE TABLE orders AS SELECT i AS order_id FROM range(1000) t(i)")
         conn.execute("CREATE TABLE shipments AS SELECT i AS order_id FROM range(400) t(i)")
     source = DuckDBSource("test", tmp_path / "k.duckdb")
-    draft = DiscoveryDraft(datasets=[DraftDataset(name="orders"), DraftDataset(name="shipments")])
-    found = relationship_candidates(measure_keys(source.introspect(), source))
-    assert {e[:2] for e in with_left_out_joins(draft, found, [])[1]} == {
-        ("orders", "shipments"), ("shipments", "orders")}
+    catalog = measure_keys(source.introspect(), source)
+    chosen = choose_joins(catalog, relationship_candidates(catalog), source)
+    assert [(c.from_dataset, c.to_dataset) for c in chosen] == [("shipments", "orders")]
     source.close()
 
 

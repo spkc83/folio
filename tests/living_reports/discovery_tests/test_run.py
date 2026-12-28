@@ -16,9 +16,8 @@ def _probe_rows(store):
             for pid, payload in store.rows("SELECT proposal_id, payload FROM discovery_probes")}
 
 
-def test_discover_writes_proposals_and_probes(empty_store, fake_llm, draft):
-    fake_llm.push(draft.model_dump())
-    run = discover("test", context(empty_store))
+def test_discover_writes_proposals_and_probes(empty_store, draft):
+    run = discover("test", context(empty_store), draft=draft)
     assert len(run.proposal_ids) == N_PROPOSED
     assert len(empty_store.graph.pending()) == N_PROPOSED
     probes = _probe_rows(empty_store)
@@ -30,6 +29,20 @@ def test_discover_writes_proposals_and_probes(empty_store, fake_llm, draft):
     assert all(p.proposed_by == "discovery" for p in empty_store.graph.pending())
     saved = empty_store.rows("SELECT id, source_id FROM discovery_runs")
     assert saved == [(run.id, "test")]
+
+
+def test_a_model_that_is_absent_changes_only_the_note(empty_store, monkeypatch):
+    from living_reports.harness import llm
+
+    def absent(prompt, **kwargs):
+        raise llm.ModelUnavailable("no model")
+
+    monkeypatch.setattr(llm, "_generate", absent)
+    run = discover("test", context(empty_store))
+    assert run.note == "Names were not improved: the model did not answer"
+    metrics = {json.dumps(p.change.payload["measure"], sort_keys=True)
+               for p in empty_store.graph.pending() if p.change.kind == "MetricBinding"}
+    assert any('"orders.loss_amount"' in m and '"sum"' in m for m in metrics)
 
 
 def test_discover_with_a_given_draft_makes_no_model_call(empty_store, fake_llm, draft):
