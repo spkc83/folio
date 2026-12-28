@@ -139,6 +139,17 @@ def test_a_dump_reads_no_file_outside_its_folder(load, tmp_path):
     assert key["counts"]["insert statements that failed"] == 2
 
 
+def test_a_row_with_fewer_values_fills_the_first_columns(load):
+    key, q = load({"dump.sql": """CREATE TABLE t (id int, v text, shape text);
+        INSERT INTO t VALUES (1, 'x');
+        INSERT INTO t VALUES (2, 'y'), (3, 'z');
+        INSERT INTO t VALUES (4, 'w', 'round');
+        INSERT INTO t VALUES (5, 'a', 'b', 'c');"""})
+    assert q("SELECT * FROM t ORDER BY id") == [
+        (1, "x", None), (2, "y", None), (3, "z", None), (4, "w", "round")]
+    assert key["counts"]["insert statements that failed"] == 1  # more values than columns
+
+
 @pytest.mark.parametrize("literal, text", [
     (r"""'it\'s'""", "it's"),
     (r"""'\''''""", "''"),  # an escaped quote, then a doubled quote

@@ -327,6 +327,7 @@ _TYPE_END = re.compile(
     r"COLLATE|CHARACTER\s+SET|CHARSET|GENERATED|IDENTITY|ON|KEY|AS)\b", re.I)
 _MYSQL_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "", "b": "\b", "Z": "\x1a",
                   "%": "\\%", "_": "\\_"}
+_FEWER_VALUES = re.compile(r"table (.+) has (\d+) columns but (\d+) values were supplied")
 _BATCH_ROWS, _BATCH_CHARS = 1000, 1_000_000
 
 
@@ -516,8 +517,17 @@ class _Dump:
         """Statements with one target as one statement; if that fails, each one alone."""
         if not batch:
             return
+        into, rows = batch[0][0], ", ".join(rows for _, rows in batch)
         try:
-            self.con.execute(f"{batch[0][0]} VALUES {', '.join(rows for _, rows in batch)}")
+            try:
+                self.con.execute(f"{into} VALUES {rows}")
+            except duckdb.BinderException as error:
+                short = _FEWER_VALUES.search(str(error))
+                if not short or int(short[3]) >= int(short[2]):
+                    raise
+                # PostgreSQL fills the first columns and leaves the rest null.
+                first = list(self.tables[short[1].lower()][1])[:int(short[3])]
+                self.con.execute(f"{into} ({', '.join(map(_q, first))}) VALUES {rows}")
         except duckdb.Error:
             if len(batch) == 1:
                 self.count["insert statements that failed"] += 1
