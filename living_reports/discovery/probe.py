@@ -22,6 +22,7 @@ from sqlglot.errors import SqlglotError
 
 from folio_graph import NodeChange
 from living_reports.discovery.candidates import (
+    ParentOption,
     RelationshipCandidate,
     comparable,
     declared_key,
@@ -291,9 +292,13 @@ def _held(table: TableInfo, column: str, keys: Sequence[Key], source: Source
 
 
 def choose_joins(
-    catalog: Catalog, candidates: list[RelationshipCandidate], source: Source
+    catalog: Catalog, candidates: list[RelationshipCandidate], source: Source,
+    picks: dict[tuple[str, str], str] | None = None,
 ) -> list[RelationshipCandidate]:
     """The declared joins, and at most one parent for each other column (spec 4.6).
+
+    ``picks`` holds the parent that a person gave to a (table, column). It wins when it is one
+    of the tables that passed. Else code chooses:
 
     - A key must hold 95% of the values. The smallest such key wins; on a tie the table that
       the column names, then the wider table. A table that holds fewer of the values than a
@@ -347,9 +352,15 @@ def choose_joins(
             shares[c.name].share < best, shares[c.name].keys,
             c.to_dataset not in named, -width[c.to_dataset], c.to_dataset, -c.confidence, c.name))
         if good:
-            first = good[0]
-            others = dict.fromkeys(c.to_dataset for c in good if c.to_dataset != first.to_dataset)
-            strong.append(first.model_copy(update={"also": list(others)}))
+            keys: dict[str, int] = {}
+            for c in good:
+                keys.setdefault(c.to_dataset, shares[c.name].keys)
+            picked = (picks or {}).get((name, column))
+            first = next((c for c in good if c.to_dataset == picked), good[0])
+            strong.append(first.model_copy(update={
+                "also": [t for t in keys if t != first.to_dataset],
+                "options": [ParentOption(table=t, keys=k) for t, k in keys.items()]
+                           if len(keys) > 1 else []}))
     chosen = {c.name: c for c in declared}
     for c in (*strong, *weak):
         if reverse(c) not in ends:

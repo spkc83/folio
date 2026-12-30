@@ -25,7 +25,7 @@ export function ProposalRow({ view, owner }: { view: ProposalView; owner: boolea
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const id = view.proposal.id;
-  const done = () => { setMode("idle"); setText(""); setError(null); for (const key of ["model-proposals", "source-changes"]) client.invalidateQueries({ queryKey: [key] }); };
+  const done = () => { setMode("idle"); setText(""); setError(null); for (const key of ["model-proposals", "source-changes", "parents"]) client.invalidateQueries({ queryKey: [key] }); };
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : "The request failed.");
   const confirm = useMutation({ mutationFn: () => postJSON<ConfirmResult>("/api/model/proposals/confirm", { ids: [id] }), onSuccess: done, onError: fail });
   const rename = useMutation({ mutationFn: () => postJSON(`/api/model/proposals/${id}/rename`, { label: text }), onSuccess: done, onError: fail });

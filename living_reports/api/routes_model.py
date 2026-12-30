@@ -22,6 +22,13 @@ from living_reports.discovery.confirm import (
     confirm_proposals,
     rename_proposal,
 )
+from living_reports.discovery.parents import (
+    ParentQuestions,
+    TableColumn,
+    answer_parent,
+    forget_parent,
+    questions,
+)
 from living_reports.discovery.run import (
     DiscoveryRun,
     ProposalView,
@@ -70,6 +77,15 @@ class WordAnswer(BaseModel):
 
 class ForgetBody(BaseModel):
     word: str
+
+
+class ParentColumns(BaseModel):
+    source_id: str
+    columns: list[TableColumn]
+
+
+class ParentAnswer(ParentColumns):
+    parent: str
 
 
 class RenameBody(BaseModel):
@@ -156,6 +172,34 @@ def forget_word(body: ForgetBody, s: Stores = Depends(stores)) -> ForgetBody:
     """Remove an answer. Folio asks again after the next discovery run."""
     owner(s)
     forget(s.store, body.word)
+    return body
+
+
+@router.get("/parents", response_model=ParentQuestions)
+def list_parent_questions(source_id: str, s: Stores = Depends(stores)) -> ParentQuestions:
+    """The columns that match more than one table, with the answers of owners."""
+    context_for(source_id, s)
+    return questions(s.store, source_id)
+
+
+@router.post("/parents", response_model=ParentAnswer)
+def answer_parent_question(body: ParentAnswer, s: Stores = Depends(stores)) -> ParentAnswer:
+    """Say which table the columns point to. The next discovery run uses it."""
+    owner(s)
+    context_for(body.source_id, s)
+    try:
+        answer_parent(s.store, body.source_id, body.columns, body.parent, s.user)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return body
+
+
+@router.post("/parents/forget", response_model=ParentColumns)
+def forget_parent_answer(body: ParentColumns, s: Stores = Depends(stores)) -> ParentColumns:
+    """Remove the answers for these columns. Folio asks again after the next discovery run."""
+    owner(s)
+    context_for(body.source_id, s)
+    forget_parent(s.store, body.source_id, body.columns)
     return body
 
 

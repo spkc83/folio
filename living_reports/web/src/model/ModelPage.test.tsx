@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, vi } from "vitest";
-import { setCurrentUser, type ProposalView, type AnsweredWord, type SourceChange, type UnknownWord } from "../lib/api";
+import { setCurrentUser, type ProposalView, type AnsweredWord, type ParentQuestion, type ParentQuestions, type SourceChange, type UnknownWord } from "../lib/api";
 import { ModelPage, confirmMessage, syncMessage } from "./ModelPage";
 
 const view = (id: string, kind: string, nodeId: string, summary: string, probe: ProposalView["probe"] = null): ProposalView => ({
@@ -25,6 +25,7 @@ let changes: SourceChange[] = [];
 let proposals: ProposalView[] = VIEWS;
 let words: UnknownWord[] = [];
 let answered: AnsweredWord[] = [];
+let parents: ParentQuestions = { open: [], answered: [] };
 let answer: { status: number; body: unknown } = { status: 200, body: { confirmed: [], failed: [] } };
 const posts: { url: string; body: unknown }[] = [];
 
@@ -34,6 +35,7 @@ beforeEach(() => {
   proposals = VIEWS;
   words = [];
   answered = [];
+  parents = { open: [], answered: [] };
   answer = { status: 200, body: { confirmed: [], failed: [] } };
   setCurrentUser("omar");
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -45,12 +47,18 @@ beforeEach(() => {
         answered = answered.filter((a) => a.word !== body.word);
         if (body.role) answered = [{ ...body, by: "omar", at: "2026-01-02T10:00:00+00:00" }, ...answered];
       }
+      if (answer.status === 200 && url === "/api/model/parents") {
+        const [first, ...open] = [...parents.open, ...parents.answered];
+        parents = { open, answered: [{ ...first, answer: body.parent, by: "omar", at: "2026-01-02T10:00:00+00:00" }] };
+      }
+      if (url === "/api/model/parents/forget") parents = { open: [], answered: [] };
       return reply(answer.status, answer.body);
     }
     if (url === "/api/model/proposals") return reply(200, proposals);
     if (url === "/api/model/source-changes") return reply(200, changes);
     if (url === "/api/model/words?source_id=test") return reply(200, words);
     if (url === "/api/model/words/answers") return reply(200, answered);
+    if (url === "/api/model/parents?source_id=test") return reply(200, parents);
     if (url === "/api/sources") return reply(200, { sources: [{ id: "test", dialect: "duckdb" }], demo_moment: null });
     return reply(404, {});
   }));
@@ -297,7 +305,7 @@ test("a removed answer also leaves the row of its unknown word", async () => {
   expect(await screen.findByText(/^Saved as Money/)).toBeTruthy();
   await user.click(part.getByRole("button", { name: "Remove the answer for teu", hidden: true }));
   expect(posts).toEqual([{ url: "/api/model/words/forget", body: { word: "teu" } }]);
-  expect(await part.findByText("No answers yet.")).toBeTruthy();
+  expect(await part.findByText("No answers about words yet.")).toBeTruthy();
   expect(part.getByText("The answer for teu is removed. Folio asks about it again after the next discovery run.")).toBeTruthy();
   expect(document.activeElement?.textContent).toBe("Your answers");
   expect((screen.getByLabelText("Meaning of teu") as HTMLSelectElement).value).toBe("");
@@ -380,6 +388,14 @@ test("confirm all names what failed and counts what it left out", () => {
     "0 confirmed. Not confirmed: Confirm x first. 2 suggested joins left out, because a person must check each one. Confirm or reject each one in its own row.");
 });
 
+test("confirm all says how many items wait for the next run", () => {
+  const r = { confirmed: ["a"], failed: [], left_out: [] };
+  expect(confirmMessage({ ...r, answered: ["b"] })).toBe(
+    "1 confirmed. 1 item left out, because an owner chose another table for its column. Run discovery again to get the new one.");
+  expect(confirmMessage({ ...r, answered: ["b", "c"] })).toBe(
+    "1 confirmed. 2 items left out, because an owner chose another table for their columns. Run discovery again to get the new ones.");
+});
+
 test("a run shows its note", async () => {
   answer = { status: 200, body: { id: "run2", source_id: "test", proposal_ids: ["a"], skipped: [], dropped: [], note: "Names were not improved: the model did not answer" } };
   const user = userEvent.setup();
@@ -387,4 +403,97 @@ test("a run shows its note", async () => {
   await screen.findByRole("option", { name: "test" });
   await user.click(screen.getByRole("button", { name: "Run discovery" }));
   expect(await screen.findByText("1 proposed, 0 already in the model, 0 dropped. Names were not improved: the model did not answer.")).toBeTruthy();
+});
+
+const WELLS: ParentQuestion = {
+  columns: [{ table: "core", column: "wellbore_id" }, { table: "mud", column: "well_name" }],
+  options: [{ table: "wlbpoint", keys: 6276 }, { table: "overview", keys: 6303 }],
+  choice: "wlbpoint", answer: null, by: null, at: null,
+};
+const SAVE_WELLS = "Save the table for 2 columns, such as wellbore_id and well_name";
+
+test("an owner says which table some columns point to", async () => {
+  parents = { open: [WELLS], answered: [] };
+  const user = userEvent.setup();
+  show();
+  expect(await screen.findByRole("heading", { name: "Which table do these columns point to?" })).toBeTruthy();
+  const group = within(screen.getByRole("group", { name: "2 columns, such as wellbore_id and well_name" }));
+  expect(group.getByRole("radio", { name: "wlbpoint 6,276 keys, Folio's choice" })).toHaveProperty("checked", true);
+  await user.click(group.getByRole("radio", { name: "overview 6,303 keys" }));
+  await user.click(group.getByRole("button", { name: SAVE_WELLS }));
+  expect(posts).toEqual([{ url: "/api/model/parents", body: { source_id: "test", columns: WELLS.columns, parent: "overview" } }]);
+  const status = await screen.findByText("Saved: 2 columns, such as wellbore_id and well_name → overview. The next discovery run uses it.");
+  expect(document.activeElement).toBe(status);
+  expect((await screen.findByLabelText("Table for 2 columns, such as wellbore_id and well_name") as HTMLSelectElement).value).toBe("overview");
+  expect(screen.queryByRole("radio")).toBeNull();
+});
+
+test("the lines about the next run go away after that run", async () => {
+  parents = { open: [WELLS], answered: [] };
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: SAVE_WELLS }));
+  expect(await screen.findByText(/^Saved: 2 columns/)).toBeTruthy();
+  const part = await answersPart();
+  await user.click(await part.findByRole("button", { name: SAVE_WELLS, hidden: true }));
+  expect(await part.findByText(/^Saved as wlbpoint/)).toBeTruthy();
+  const run = { id: "run2", source_id: "test", proposal_ids: [], skipped: [], dropped: [], note: "" };
+  answer = { status: 200, body: run };
+  await user.click(screen.getByRole("button", { name: "Run discovery" }));
+  await waitFor(() => expect(screen.queryByText(/^Saved/)).toBeNull());
+  // An answer after the run shows its line again.
+  answer = { status: 200, body: {} };
+  await user.click(part.getByRole("button", { name: SAVE_WELLS, hidden: true }));
+  expect(await part.findByText(/^Saved as wlbpoint/)).toBeTruthy();
+  await user.click(part.getByRole("button", { name: /^Remove the answer for 2 columns/, hidden: true }));
+  expect(await part.findByText(/is removed\./)).toBeTruthy();
+  answer = { status: 200, body: run };
+  await user.click(screen.getByRole("button", { name: "Run discovery" }));
+  await waitFor(() => expect(part.queryByText(/is removed\./)).toBeNull());
+});
+
+test("to save the choice of Folio is an answer, and one column shows its full name", async () => {
+  parents = { open: [{ ...WELLS, columns: [WELLS.columns[0]] }], answered: [] };
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: "Save the table for core.wellbore_id" }));
+  expect(posts[0].body).toEqual({ source_id: "test", columns: [WELLS.columns[0]], parent: "wlbpoint" });
+});
+
+test("an owner changes and removes an answer about a table", async () => {
+  parents = { open: [], answered: [{ ...WELLS, answer: "gone", by: "priya", at: "2026-01-01T10:00:00+00:00" }] };
+  const user = userEvent.setup();
+  show();
+  const select = await screen.findByLabelText("Table for 2 columns, such as wellbore_id and well_name");
+  const part = await answersPart();
+  // The answered table does not hold the values now, so only another table can be saved.
+  expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["gone (not possible now)", "wlbpoint", "overview"]);
+  const save = part.getByRole("button", { name: SAVE_WELLS, hidden: true });
+  expect(save).toHaveProperty("disabled", true);
+  await user.selectOptions(select, "overview");
+  await user.click(save);
+  expect(await part.findByText("Saved as overview. The next discovery run uses it.")).toBeTruthy();
+  expect(within(select).getAllByRole("option")).toHaveLength(2);
+  await user.click(part.getByRole("button", { name: /^Remove the answer for 2 columns/, hidden: true }));
+  expect(posts[0].body).toEqual({ source_id: "test", columns: WELLS.columns, parent: "overview" });
+  expect(posts.slice(1)).toEqual([{ url: "/api/model/parents/forget", body: { source_id: "test", columns: WELLS.columns } }]);
+  expect(await part.findByText(/is removed. The next discovery run uses Folio's choice\.$/)).toBeTruthy();
+  expect(document.activeElement?.textContent).toBe("Your answers");
+});
+
+test("a person who is not an owner reads the question but cannot answer it", async () => {
+  setCurrentUser("ana");
+  parents = { open: [WELLS], answered: [] };
+  show();
+  expect(await screen.findByRole("group", { name: /^2 columns/ })).toHaveProperty("disabled", true);
+});
+
+test("an answer about a table that fails shows its sentence", async () => {
+  parents = { open: [WELLS], answered: [] };
+  answer = { status: 422, body: { detail: "Run discovery again" } };
+  const user = userEvent.setup();
+  show();
+  await user.click(await screen.findByRole("button", { name: SAVE_WELLS }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Run discovery again");
+  expect(screen.queryByText(/^Saved:/)).toBeNull();
 });

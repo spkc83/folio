@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { getJSON, postJSON, type AnsweredWord, type UnknownWord, type WordRole } from "../lib/api";
 import { dayText } from "../report/Source";
+import { ParentAnswers } from "./ParentQuestions";
 
 const CHOICES: [WordRole, string][] = [
   ["money", "Money"], ["quantity", "Quantity"], ["duration", "Duration"],
@@ -112,8 +113,8 @@ export function UnknownWords({ source, owner }: { source: string; owner: boolean
   );
 }
 
-/** Every earlier answer, for an owner to correct or remove. An answer holds for every source. */
-export function YourAnswers({ owner }: { owner: boolean }) {
+/** Every earlier answer, for an owner to correct or remove. An answer about a word holds for every source. */
+export function YourAnswers({ source, owner, runs }: { source: string; owner: boolean; runs: number }) {
   const answers = useAnswers();
   const [removed, setRemoved] = useState<string | null>(null);
   const summary = useRef<HTMLElement>(null);
@@ -124,7 +125,7 @@ export function YourAnswers({ owner }: { owner: boolean }) {
       <summary ref={summary}>Your answers</summary>
       <p className="meta">What owners said words in column names mean. An answer counts for every source, from the next discovery run on.</p>
       <p className="meta" role="status">{removed && `The answer for ${removed} is removed. Folio asks about it again after the next discovery run.`}</p>
-      {answers.data.length === 0 ? <p className="meta">No answers yet.</p> : (
+      {answers.data.length === 0 ? <p className="meta">No answers about words yet.</p> : (
         <div className="table-scroll">
           <table className="data">
             <thead><tr><th scope="col">Word</th><th scope="col">Answered</th><th scope="col">Meaning</th></tr></thead>
@@ -138,6 +139,7 @@ export function YourAnswers({ owner }: { owner: boolean }) {
           </table>
         </div>
       )}
+      {source && <ParentAnswers key={`${source}-${runs}`} source={source} owner={owner} onRemoved={() => summary.current?.focus()} />}
     </details>
   );
 }

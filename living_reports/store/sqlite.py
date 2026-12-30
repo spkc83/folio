@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS discovery_probes (proposal_id TEXT PRIMARY KEY, run_i
 CREATE TABLE IF NOT EXISTS discovery_words (
   word TEXT PRIMARY KEY, role TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS discovery_parents (
+  source_id TEXT NOT NULL, table_name TEXT NOT NULL, column_name TEXT NOT NULL,
+  parent TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (source_id, table_name, column_name)
+);
 CREATE TABLE IF NOT EXISTS catalog_memory (source_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proposal_lineage (proposal_id TEXT PRIMARY KEY, proposers TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feedback (

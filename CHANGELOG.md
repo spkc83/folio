@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Discovery works without a model. Code makes the draft from keys, values, types, and names, and the same database gives the same draft. A model is an optional second step for names, ratios, and join suggestions.
+- Discovery works without a model. Code makes the draft from keys, values, types, and names, and the same database gives the same draft. A model is an optional second step for names and ratios.
 - Each column gets at most one join, to the smallest key that holds its values. A table that holds fewer of the values does not win over a table that the column names. Before, a column could get a join to each table with the same key.
 - Both parts of a ratio must be a sum or a count. This rule also holds for an imported ratio.
 - The model writes each narrative as one or two connected paragraphs in its own words. Before, code wrote each finding word, and a section read as a list of short facts.
@@ -17,8 +17,10 @@
 
 - The model page lists the words of column names that Folio does not know. An owner says what a word measures, and the next run uses the answer.
 - Snapshot tables get averages: Folio does not add the salary of each month. Only money that adds up over the dates, such as revenue or cost, gets a total.
-- A join that the model suggested has a mark, and **Confirm all** leaves it out.
+- The model page asks an owner which table a column points to when more than one table holds its values. One question covers all columns with the same tables. The next run uses the answer and withdraws its older proposal to the other table. Until that run, the older proposal cannot be confirmed.
+- `LR_DISCOVERY_SUGGEST_JOINS`: the model suggests a join for a column that code could not place. The default is off. A suggested join has a mark, and **Confirm all** leaves it out.
 - The probe of a metric says which names and which better direction the model added. A label that adds or leaves out a subject word becomes a synonym.
+- A rerun does not propose a second table for a column that has a confirmed join, while the confirmed table holds the values.
 - After you reject a join, the next discovery run can propose the next table that holds the values.
 - `LR_VERIFY_MODEL` sets the model that checks the sentences. The default is `LR_SMALL_MODEL`.
 - `LR_PROMPT_CACHE`: Folio marks the part of a prompt that it sends again, so that a hosted model reads it at a lower price. The cost of a turn now includes the cache prices.

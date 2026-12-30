@@ -318,7 +318,7 @@ Discovery needs no model. Code reads the catalog of the source: tables, columns,
 
 **Snapshot tables.** Some tables have one row for each thing and each date. Example: `employee_months` has one row for each employee and month. A sum of the salaries over 24 months counts each person 24 times, so Folio proposes "Average salary" and no total. Money that adds up over the dates, such as revenue, sales, or cost, gets a total. Example: a table has one row for each store and day, with a revenue of $100, $120, and $80 on three days. Folio proposes "Total revenue", which is $300. A name or a comment with a word such as "inventory", "standard", or "ytd" gets the average.
 
-**The model improves the draft.** If a model answers, it can give better labels, definitions, synonyms, an empty better direction, and up to 6 ratios of two metrics. It can also suggest a join for a column that code could not place. Code checks each answer. The model cannot change a formula, a time field, or a join that code found.
+**The model improves the draft.** If a model answers, it can give better labels, definitions, synonyms, an empty better direction, and up to 6 ratios of two metrics. Code checks each answer. The model cannot change a formula, a time field, or a join that code found.
 
 - A label of the model replaces the label of code only if it keeps each subject word and adds no new one. It can use the words of the old label, the column, and the table, with units and currencies written out. Example: "Total amount eur" can become "Total amount in euros", but "Late rate" cannot become "Delivery rate".
 - Any other label becomes a synonym. Example: "Attrition rate" becomes a synonym of "Leaver rate".
@@ -328,7 +328,27 @@ Discovery needs no model. Code reads the catalog of the source: tables, columns,
 
 If the model does not answer, the run says "Names were not improved: the model did not answer", and the draft stays. Discovery never proposes a target, because a target is a business decision.
 
+**Join suggestions of the model.** With `LR_DISCOVERY_SUGGEST_JOINS=true`, the model can also suggest a join for a column that code could not place. This is off by default, because only 7 of 17 suggestions were right in the discovery eval. **Confirm all** leaves out each suggested join.
+
 **Words that Folio does not know.** The page lists the words that stopped a metric, with their columns. Example: `teu` in `shipments.teu`. Select what the word measures, for example "Quantity", and then select **Save**. The next discovery run uses your answer for every source. "Not a measure" stops the question and gives no metric. Your earlier answers are under **Your answers**, where you can change or remove them. Only an owner can answer.
+
+**Which table a column points to.** The values of a column can be in the key of more than one table. Folio then chooses one table (see "How Folio finds joins"), and the page asks you about it. One question covers all columns with the same tables and the same choice of Folio. Example: 18 columns match `wlbpoint` (6,276 keys), `wellbore_coordinates` (6,303 keys), and `wellbore_npdid_overview` (6,303 keys).
+
+1. Read the question before you confirm the joins.
+2. Select the table that the columns point to. Folio's choice is already selected.
+3. Select **Save**.
+4. Run discovery again.
+
+The next run proposes the join to your table and withdraws its older proposal to the other table. The rules are:
+
+- If you give no answer, Folio uses its own choice. **Confirm all** then confirms that choice.
+- Until that run, you cannot confirm the older join to the other table. Example: you save `wellbore_coordinates`, and the join to `wlbpoint` is still in the list. **Confirm all** leaves this join out and tells you to run discovery again. It also leaves out the metric that counts the column, because the next run gives this metric the name of your table. To confirm it, remove your answer first. A join that a person proposed is not held back.
+- If you reject a join after a run, the question does not offer its table.
+- If you save Folio's choice, the question closes too.
+- An answer never changes a confirmed join. Folio does not ask about a column that has a confirmed join or a declared foreign key.
+- If your table does not hold the values now, or if you rejected the join, Folio chooses again and asks again.
+- Folio keeps the answer for each column of the source. A new column gets its own question.
+- **Your answers** lists these answers too. You can change or remove each one. Only an owner can answer.
 
 Folio then checks each item on the data:
 
@@ -342,7 +362,7 @@ Folio then checks each item on the data:
 
 Each item that passes becomes a proposal. Nothing changes in the model until a person confirms it. **Confirm all** confirms in this order: sources, datasets, fields, relationships, metrics. It leaves out each join that the model suggested. Confirm such a join alone, after you read it. If you confirm one metric before its field, the page shows "Confirm sales.revenue first" and writes nothing. **Rename** changes the label of a field or a metric. The id does not change. The person who renames an item becomes its proposer, so another owner must confirm it. The page confirms only proposals from discovery or an import.
 
-Discovery never moves a dataset of another source. If `sales` belongs to `duckdb_demo`, a run on a second source drops `sales` and each item that uses it, with the reason "sales belongs to source duckdb_demo".
+Discovery never moves a dataset of another source. If `sales` belongs to `duckdb_demo`, a run on a second source drops `sales` and each item that uses it, with the reason "sales belongs to source duckdb_demo". This rule needs a confirmed `sales`. If the tables of the first source are still pending, a run on a second source with the same table names replaces them. Confirm the proposals of the first source before you run discovery on the second source.
 
 If you run discovery again, Folio keeps what a person confirmed. The rules are:
 
@@ -353,6 +373,8 @@ If you run discovery again, Folio keeps what a person confirmed. The rules are:
 - If the draft has a different formula for a confirmed metric, the page says "The confirmed formula stays for: revenue."
 - If a metric, a join, or a column is in the model under another name, Folio does not add it again.
 - If a pending item from an earlier run has another name for the same formula or join, the new item replaces it. If a person edited or renamed the pending item, or if a pending ratio uses it, the item keeps its name.
+- If a new draft joins a column to another table, the new join replaces the older proposal of discovery. A proposal of a person stays.
+- If you confirmed a join for a column, a rerun does not propose a second table for it while the confirmed table holds the values.
 - If you reject a join, the next run can propose the next table that holds the values. Example: you reject the join from `payment.student_id` to `student`, and the next run proposes `student_profile`.
 - Folio does not propose an item again after a person rejected it. To propose it again, send `include_rejected: true` to `POST /api/model/discover`.
 - An item that is out of date cannot be confirmed. If a person changed the metric after the proposal, the confirm fails with "revenue changed after this was proposed." This rule applies to every proposal.
@@ -364,13 +386,13 @@ If you run discovery again, Folio keeps what a person confirmed. The rules are:
 1. The names must match. Examples: `sales.store_id` and `stores.store_id`, or `vendor_id` and the table `vendor`. `UnitPrice` and `unit_price` are the same name.
 2. A name with only technical words, such as `seq_no`, is no join column. A measure, such as `list_price`, is no join column either.
 3. The key of the other table must hold at least 95% of the values.
-4. If more than one table passes, the table with the fewest keys wins. But a table that holds fewer of the values never wins over a table that the column names. Example: `student` holds 100% of the values of `payment.student_id`, and the smaller table `student_profile` holds 96%. The join goes to `student`. The probe names the other tables: "These tables also hold the values: student_profile."
+4. If more than one table passes, the table with the fewest keys wins. But a table that holds fewer of the values never wins over a table that the column names. Example: `student` holds 100% of the values of `payment.student_id`, and the smaller table `student_profile` holds 96%. The join goes to `student`. The probe names the other tables: "These tables also hold the values: student_profile." The page also asks you which table is right, and your answer wins.
 5. If no table passes, Folio proposes the table that the column names, from 50% of the values, with a warning.
 
 **Limits of discovery.**
 
-- Without a model, Folio misses a join when the two names have no word in common. Example: `shipments.consignee` holds customer ids.
-- Rule 4 can select a small table that holds the values by chance. Read each join before you confirm it.
+- Folio misses a join when the two names have no word in common. Example: `shipments.consignee` holds customer ids.
+- Rule 4 can select a small table that holds the values by chance, or a table beside the right one with the same key. Answer the questions about tables, and read each join before you confirm it.
 - Folio finds a join on more than one column only if the database declares it.
 - A money column gets a sum only. Add "Average sale value" yourself, or accept a ratio from the model.
 - A column of the type boolean gets a count and no rate, because the databases cannot average a boolean. A 0/1 column of numbers gets both.

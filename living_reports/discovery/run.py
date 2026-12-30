@@ -24,6 +24,7 @@ from living_reports.discovery.merge import (
     rejected_payloads,
     same_thing,
 )
+from living_reports.discovery.parents import ParentChoice, picks
 from living_reports.discovery.preview import model_from_changes
 from living_reports.discovery.probe import (
     Probe,
@@ -71,6 +72,8 @@ class DiscoveryRun(BaseModel):
     note: str = ""
     # Words of numeric columns that Folio does not know, so these columns have no metric.
     unknown_words: list[UnknownWord] = []
+    # Columns whose values are in more than one table, so an owner can say which one is right.
+    parent_choices: list[ParentChoice] = []
 
 
 class ProposalView(BaseModel):
@@ -108,6 +111,7 @@ def discover(
     joins = [RelationshipPayload(**n.payload) for n in live.nodes("Relationship")]
     skipped: list[Dropped] = []
     unknown: list[UnknownWord] = []
+    choices: list[ParentChoice] = []
     also: dict[JoinEnds, list[str]] = {}
     suggested: set[JoinEnds] = set()
     added: dict[str, Added] = {}
@@ -133,7 +137,10 @@ def discover(
             barred = {e: i for e, i in _rejected_joins(ctx.store, live).items()
                       if {e[0], e[1]} <= datasets}
         chosen = choose_joins(
-            catalog, [c for c in candidates if ends_of(c) not in barred], source)
+            catalog, [c for c in candidates if ends_of(c) not in barred], source,
+            picks(ctx.store, live, source_id))
+        choices = [ParentChoice(table=c.from_dataset, column=c.from_columns[0], options=c.options)
+                   for c in chosen if c.options]
         # A rejected join whose column has no other table stays in the draft, so the column stays
         # an identifier. ``propose_changes`` leaves the join out.
         joined = {(c.from_dataset, x) for c in chosen for x in c.from_columns}
@@ -141,8 +148,10 @@ def discover(
                    and not joined & {(c.from_dataset, x) for x in c.from_columns}]
         also = {join_ends(c): c.also for c in chosen if c.also}
         coded, unknown = rule_draft(catalog, chosen, words)
-        options = {k: [c for c in v if ends_of(c) not in barred]
-                   for k, v in join_options(catalog, chosen, words, source).items()}
+        options = {}
+        if get_settings().discovery_suggest_joins:
+            options = {k: [c for c in v if ends_of(c) not in barred]
+                       for k, v in join_options(catalog, chosen, words, source).items()}
         draft, suggested, note = improve(coded, catalog, options, ctx.tier, ctx.turn_id)
         added = added_words(coded, draft)
     payload = SourcePayload(
@@ -165,7 +174,11 @@ def discover(
                            reason_prefix="discovery", dropped=[*skipped, *dropped, *foreign],
                            include_rejected=include_rejected, notes=notes, added=added,
                            suggested={i for i, e in ends.items() if e in suggested},
-                           barred=barred, run_note=note, unknown=unknown)
+                           barred=barred, run_note=note, unknown=unknown, choices=choices)
+
+
+def _many_side(p: dict) -> tuple:
+    return p["from_dataset"], *p["from_columns"]
 
 
 def _live_names(catalog: Catalog, source_id: str, live) -> dict[str, str]:
@@ -206,6 +219,7 @@ def propose_changes(
     barred: dict[JoinEnds, str] | None = None,
     run_note: str = "",
     unknown: list[UnknownWord] | None = None,
+    choices: list[ParentChoice] | None = None,
 ) -> DiscoveryRun:
     """Probe ``changes`` on the source, drop the failures, and propose the rest.
 
@@ -270,7 +284,7 @@ def propose_changes(
     run = DiscoveryRun(
         id=uuid.uuid4().hex[:12], source_id=source_id, started_at=store.now(), by=by,
         proposal_ids=[], dropped=dropped, skipped=[], kept=kept, note=run_note,
-        unknown_words=unknown or [],
+        unknown_words=unknown or [], parent_choices=choices or [],
     )
     reason = f"{reason_prefix}:{run.id}" + (f" ({note})" if note else "")
     rejected = set() if include_rejected else rejected_payloads(fg)
@@ -278,12 +292,18 @@ def propose_changes(
     # Older proposals of a machine for the same join or formula, under names that this draft
     # does not use.
     older: dict[tuple, list[Proposal]] = {}
+    # Older joins of a machine from the same columns to a table that this draft does not name.
+    # Two pending parents of one column would both be confirmed by "Confirm all".
+    rivals: dict[tuple, list[Proposal]] = {}
     if unstated is None:
         ids = {c.id for c in changes}
+        drafted_joins = {same_thing(c) for c in changes if c.kind == "Relationship"}
         for p in (p for ps in pending.values() for p in ps if p.change.id not in ids):
             if (key := same_thing(p.change)) and is_model_proposal(p) \
                     and set(proposers_of(store, p)) <= {*MACHINES, by}:
                 older.setdefault(key, []).append(p)
+                if p.change.kind == "Relationship" and key not in drafted_joins:
+                    rivals.setdefault(_many_side(p.change.payload), []).append(p)
     with store.transaction():
         for c in final:
             payload = registry.validate(c)
@@ -296,7 +316,10 @@ def propose_changes(
             if not same and (left.pop(ends, None) or change_key(change) in rejected):
                 run.rejected_before.append(c.id)
                 continue
-            for old in older.pop(same_thing(change), []):
+            replaced = older.pop(same_thing(change), [])
+            if c.kind == "Relationship":
+                replaced += rivals.pop(_many_side(payload), [])
+            for old in replaced:
                 fg.reject(old.id, SYSTEM, f"replaced by run {run.id}")
             if same:
                 run.skipped.append(c.id)

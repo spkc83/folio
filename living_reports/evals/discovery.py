@@ -767,6 +767,8 @@ def set_environment(source_id: str, database: Path, folder: Path, model: str | N
         os.environ["LR_SMALL_MODEL"] = model
     os.environ |= {
         "LR_DATA_DIR": str(folder), "LR_DEMO": "orders",
+        # Arm RM measures the join suggestions, which are off by default since that result.
+        "LR_DISCOVERY_SUGGEST_JOINS": "true",
         "LR_SOURCES": json.dumps({source_id: {"kind": "duckdb", "path": str(database)}}),
     }
 

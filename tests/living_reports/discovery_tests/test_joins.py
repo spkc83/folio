@@ -71,6 +71,41 @@ def test_the_smallest_key_that_holds_the_values_is_the_parent(load):
     assert next(c.also for c in joins if c.from_dataset == "pay") == ["person", "entity"]
 
 
+PAY = {**ENTITIES, "pay": "SELECT i % 20 AS entity_id FROM range(200) t(i)"}
+
+
+def _picked(catalog, source, column, parent):
+    joins = choose_joins(catalog, relationship_candidates(catalog, WORDS), source,
+                         {column: parent})
+    return next(c for c in joins if (c.from_dataset, *c.from_columns) == column)
+
+
+def test_a_picked_table_that_holds_the_values_wins(load):
+    catalog, source = load(**PAY)
+    c = _picked(catalog, source, ("pay", "entity_id"), "person")
+    assert (c.to_dataset, c.also) == ("person", ["employee", "entity"])
+    # The options keep the order of code, so the first one is its own choice.
+    assert [(o.table, o.keys) for o in c.options] == [
+        ("employee", 20), ("person", 60), ("entity", 100)]
+
+
+def test_a_picked_table_that_does_not_hold_the_values_changes_nothing(load):
+    catalog, source = load(**{**PAY, "pay": "SELECT i % 50 AS entity_id FROM range(200) t(i)"})
+    c = _picked(catalog, source, ("pay", "entity_id"), "employee")
+    assert (c.to_dataset, [o.table for o in c.options]) == ("person", ["person", "entity"])
+
+
+def test_a_column_with_one_table_has_no_options(load):
+    catalog, source = load(**PAY)
+    assert _picked(catalog, source, ("person", "entity_id"), "entity").options == []
+
+
+def test_a_pick_does_not_change_a_declared_key(load):
+    catalog, source = load(*DECLARED, closed="SELECT i AS shop_id FROM range(50) t(i)")
+    c = _picked(catalog, source, ("sales", "shop_id"), "closed")
+    assert (c.to_dataset, c.origin, c.options) == ("shops", "declared", [])
+
+
 def test_a_tie_goes_to_the_named_table_then_to_the_wider_one(load):
     key = "SELECT i AS shop_id{} FROM range(9) t(i)"
     sales = "SELECT i % 9 AS shop_id FROM range(200) t(i)"

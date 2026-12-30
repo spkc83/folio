@@ -64,6 +64,12 @@ def model(monkeypatch):
 
 
 @pytest.fixture
+def suggest(monkeypatch):
+    """The join suggestions of the model, which are off by default."""
+    monkeypatch.setenv("LR_DISCOVERY_SUGGEST_JOINS", "true")
+
+
+@pytest.fixture
 def no_model(monkeypatch):
     from living_reports.harness import llm
 
@@ -93,7 +99,7 @@ def formulas(store):
             for p in pending(store, "MetricBinding").values()]
 
 
-def test_the_marks_of_a_join_survive_another_live_name(shop, model):
+def test_the_marks_of_a_join_survive_another_live_name(shop, model, suggest):
     shop.graph.put("test", "Source", {"name": "test", "dialect": "duckdb", "supports_as_of": False},
                    by="ana")
     for name, table in (("Delivery", "deliveries"), ("Payment", "payment")):
@@ -243,7 +249,19 @@ def test_a_rejected_join_gives_the_next_table_its_chance(shop, no_model):
     assert set(parents(shop, "payment")) == {"student"} and run.rejected_before == []
 
 
-def test_a_rejected_suggestion_is_not_offered_again(shop, model):
+def test_the_model_suggests_no_join_by_default(shop, model, monkeypatch):
+    from living_reports.discovery import run
+
+    def unused(*args):
+        raise AssertionError("the value checks serve only the suggestions")
+
+    monkeypatch.setattr(run, "join_options", unused)
+    model(joins={"recipient": "customers"})
+    assert discover("test", context(shop)).note == ""
+    assert parents(shop, "deliveries") == {}
+
+
+def test_a_rejected_suggestion_is_not_offered_again(shop, model, suggest):
     model(joins={"recipient": "customers"})
     discover("test", context(shop))
     join = parents(shop, "deliveries")["customers"]

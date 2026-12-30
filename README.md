@@ -14,7 +14,7 @@ Folio runs on generated demo data. It is a project to learn from and to experime
 - **Ask a follow-up.** Chips under each section suggest the next view, such as "By Region" or "Electronics by Brand".
 - **Edit and publish.** Change a chip, shorten a section, or edit the words. An owner publishes a checked edition, and its questions become certified questions on the home page.
 - **Follow the data.** Load the next data snapshot. Folio checks each claim again and marks the claims that are no longer true.
-- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension. Code makes the proposals, so discovery works without a model. A model can improve the names and suggest ratios. A rerun keeps your labels, targets, and formulas.
+- **Build a semantic model.** On the model page, connect a source, run discovery, and confirm each proposed metric and dimension. Code makes the proposals, so discovery works without a model. A model can improve the names and suggest ratios. If a column can point to more than one table, the page asks an owner which one is right. A rerun keeps your labels, targets, and formulas.
 - **Keep the model current.** Select **Check for changes** to find new, renamed, and removed columns and tables. Example: a load renames `revenue` to `net_revenue`. You approve one change, and the metric and its reports keep working.
 
 ## Quick start
@@ -95,6 +95,7 @@ The [reference](docs/reference.md) gives the detailed rules. The [design](docs/l
 | `LR_VALUE_PICK_MIN` | `0.5` | Below this probability, the decision model's choice of a near filter value counts as "none of these", and Folio asks which value the person means |
 | `LR_SYNC_MINUTES` | `0` | Check each modeled source for changed tables and columns at this interval. 0 is off. The check proposes changes, and an owner approves them. |
 | `LR_DISCOVERY_MAX_TABLES` | `100` | The most tables that one discovery run reads. The run lists each table that it did not read. |
+| `LR_DISCOVERY_SUGGEST_JOINS` | `false` | The model suggests a join for a column that code could not place. A person confirms each suggested join alone. |
 | `LR_AGENT_LOOP` | `false` | Answer a "why" or multi-step question with the agent loop. See "Agent loop" in the reference. |
 | `LR_AGENT_MAX_COST` | `0.02` | The agent loop stops when the question costs more than this value, in US dollars |
 | `LR_RANK_FOLLOW_UPS` | `false` | Order the follow-up chips with the decision model |

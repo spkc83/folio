@@ -439,6 +439,7 @@ def confirm_proposal(
     with store.transaction():
         for p in group:
             _refuse_outdated(p, store)
+            _refuse_contradicted(p, store)
         entity = {p.id: store.graph.confirm(p.id, by) for p in _in_order(group, store)}[proposal.id]
     try:
         ctx = context()
@@ -478,6 +479,14 @@ def _refuse_outdated(proposal: Proposal, store) -> None:
             f"{proposal.change.id} changed after this was proposed. "
             "Reject this item, or run the step that proposed it again."
         )
+
+
+def _refuse_contradicted(proposal: Proposal, store) -> None:
+    """An owner chose another table for the column of this join since the last discovery run."""
+    from living_reports.discovery.parents import contradicted
+
+    if why := contradicted(store, [proposal]).get(proposal.id):
+        raise GraphError(why)
 
 
 def reject_proposal(proposal: Proposal, by: str, note: str, store) -> Proposal:

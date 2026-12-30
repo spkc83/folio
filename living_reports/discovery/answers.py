@@ -49,16 +49,20 @@ def answer(store: Store, word: str, role: str, by: str) -> None:
                   (word, role, by, store.ts(store.now())))
 
 
-def open_words(store: Store, source_id: str) -> list[UnknownWord]:
-    """The unknown words of the last discovery run of a source that nobody answered, the word
-    of the most columns first. An import also writes a run, but it reads no words."""
+def last_run(store: Store, source_id: str) -> dict:
+    """The last discovery run of a source as plain data. An import also writes a run, but it
+    asks nothing."""
     row = store.row(
         "SELECT payload FROM discovery_runs WHERE source_id = ? "
         "AND json_extract(payload, '$.by') = 'discovery' "
         "ORDER BY started_at DESC, rowid DESC LIMIT 1", (source_id,))
-    if row is None:
-        return []
+    return json.loads(row[0]) if row else {}
+
+
+def open_words(store: Store, source_id: str) -> list[UnknownWord]:
+    """The unknown words of the last discovery run of a source that nobody answered, the word
+    of the most columns first."""
     answered = known(store)
-    words = [UnknownWord(**w) for w in json.loads(row[0]).get("unknown_words", [])]
+    words = [UnknownWord(**w) for w in last_run(store, source_id).get("unknown_words", [])]
     return sorted((w for w in words if w.word not in answered),
                   key=lambda w: (-len(w.columns), w.word))

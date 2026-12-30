@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     agent_max_cost: float = 0.02
     # Tables that one discovery run reads; each table past the limit is listed by name.
     discovery_max_tables: int = Field(default=100, ge=1)
+    # The model suggests a join for a column that code could not place. Off: in the discovery
+    # eval, 7 of 17 suggestions were right.
+    discovery_suggest_joins: bool = False
     # Check each modeled source for changed tables and columns every this many minutes. 0: off.
     sync_minutes: int = Field(default=0, ge=0)
     demo_mode: bool = True

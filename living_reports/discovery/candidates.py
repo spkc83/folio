@@ -18,6 +18,13 @@ NAME_MATCH = 0.6
 SUFFIX_MATCH = 0.4
 
 
+class ParentOption(BaseModel):
+    """A table whose key holds the values of a column, and the size of that key."""
+
+    table: str
+    keys: int
+
+
 class RelationshipCandidate(BaseModel):
     name: str
     from_dataset: str
@@ -28,6 +35,8 @@ class RelationshipCandidate(BaseModel):
     origin: Literal["declared", "name", "model"]
     # Other tables whose key also holds the values, so that a person can change the join.
     also: list[str] = []
+    # All the tables that passed, the choice of code first. Empty when only one did.
+    options: list[ParentOption] = []
 
 
 def is_unique(table: TableInfo, column: ColumnInfo) -> bool:

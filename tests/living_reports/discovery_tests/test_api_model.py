@@ -96,6 +96,53 @@ def test_an_owner_lists_and_removes_an_answer(client):
     assert client.get(url).json() == []
 
 
+def _run_with_choice(*columns):
+    """The last discovery run of the source, with these columns and two tables to choose from."""
+    import json
+
+    payload = {"by": "discovery", "parent_choices": [
+        {"table": "pay", "column": c, "options": [{"table": "employee", "keys": 20},
+                                                  {"table": "person", "keys": 60}]}
+        for c in columns]}
+    get_store().execute("INSERT INTO discovery_runs VALUES ('r1', 'test', '2026-01-01', ?)",
+                        (json.dumps(payload),))
+
+
+def test_an_owner_answers_changes_and_removes_a_parent(client):
+    _run_with_choice("a_id", "b_id")
+    url, at = "/api/model/parents", {"source_id": "test"}
+    columns = [{"table": "pay", "column": c} for c in ("a_id", "b_id")]
+    [asked] = client.get(url, params=at, headers=AUTHOR).json()["open"]
+    assert asked["columns"] == columns and asked["choice"] == "employee"
+    assert asked["options"][1] == {"table": "person", "keys": 60}
+    body = {**at, "columns": columns, "parent": "person"}
+    r = client.post(url, json=body, headers=AUTHOR)
+    assert r.status_code == 403 and r.json()["detail"] == "Only an owner can change the model."
+    assert client.post(url, json=body, headers=OWNER).status_code == 200
+    now = client.get(url, params=at).json()
+    assert now["open"] == []
+    assert [(a["answer"], a["by"], len(a["columns"])) for a in now["answered"]] == [
+        ("person", "omar", 2)]
+    forget = {**at, "columns": columns}
+    assert client.post(f"{url}/forget", json=forget, headers=AUTHOR).status_code == 403
+    assert client.post(f"{url}/forget", json=forget, headers=OWNER).status_code == 200
+    now = client.get(url, params=at).json()
+    assert len(now["open"]) == 1 and now["answered"] == []
+
+
+def test_a_bad_parent_answer_is_422_and_an_unknown_source_is_404(client):
+    _run_with_choice("a_id")
+    url, column = "/api/model/parents", {"table": "pay", "column": "a_id"}
+    for columns, parent in (([column], "ghost"), ([], "person"),
+                            ([{**column, "column": "zed"}], "person")):
+        r = client.post(url, headers=OWNER,
+                        json={"source_id": "test", "columns": columns, "parent": parent})
+        assert r.status_code == 422, r.text
+    assert client.get(url, params={"source_id": "ghost"}).status_code == 404
+    assert client.post(url, headers=OWNER, json={
+        "source_id": "ghost", "columns": [column], "parent": "person"}).status_code == 404
+
+
 def test_a_bad_word_answer_is_422_and_an_unknown_source_is_404(client):
     for body in ({"word": "teu", "role": "weight"}, {"word": " ", "role": "money"}):
         assert client.post("/api/model/words", json=body, headers=OWNER).status_code == 422

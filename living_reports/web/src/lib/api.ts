@@ -310,11 +310,15 @@ export type WordRole = "money" | "quantity" | "duration" | "rate" | "identifier"
 export type UnknownWord = { word: string; columns: string[] };
 /** What an owner said a word means. It holds for every source. */
 export type AnsweredWord = { word: string; role: WordRole; by: string; at: string };
+export type TableColumn = { table: string; column: string };
+/** Columns whose values are in the key of more than one table. `choice` is what Folio takes with no answer. */
+export type ParentQuestion = { columns: TableColumn[]; options: { table: string; keys: number }[]; choice: string | null; answer: string | null; by: string | null; at: string | null };
+export type ParentQuestions = { open: ParentQuestion[]; answered: ParentQuestion[] };
 /** A check of a source: what changed in it since the last look. */
 export type SyncRun = { source_id: string; baseline: boolean; found: { kind: string; title: string; detail: string }[]; still_open: number; withdrawn: number; rejected_before: number };
 /** One change in a source that waits for a decision, with every effect of approving it. */
 export type SourceChange = { proposal_id: string; title: string; detail: string; effects: string[]; affected_reports: string[] };
-export type ConfirmResult = { confirmed: string[]; failed: [string, string][]; left_out?: string[] };
+export type ConfirmResult = { confirmed: string[]; failed: [string, string][]; left_out?: string[]; answered?: string[] };
 export type ImportResult = { run: DiscoveryRun; dropped: Dropped[] };
 
 /** The steps of a running answer (`/api/progress/{id}`). A step with no `seconds` is running. */

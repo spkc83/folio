@@ -291,7 +291,8 @@ def rule_draft(
         column = table.column(join.from_columns[0])
         if not (column.unique or declared_key(table, column)):  # one row for each: no many side
             items.append(_Item(_distinct_count(join, words), join.from_dataset))
-    relationships = [DraftRelationship(**j.model_dump(exclude={"origin", "also"})) for j in joins]
+    relationships = [DraftRelationship(**j.model_dump(exclude={"origin", "also", "options"}))
+                     for j in joins]
     taken = {catalog.source_id, *tables, *(r.name for r in relationships)}
     # The limits of one model answer do not apply to a draft of the code.
     draft = DiscoveryDraft.model_construct(

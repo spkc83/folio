@@ -5,6 +5,7 @@ import {
   DEMO_ROLES, currentUser, getJSON, postJSON,
   type ConfirmResult, type DiscoveryRun, type Dropped, type ImportResult, type ProposalView, type SourceChange, type SyncRun,
 } from "../lib/api";
+import { ParentQuestionsPart } from "./ParentQuestions";
 import { ProposalRow } from "./ProposalRow";
 import { SourceChangeCard } from "./SourceChangeCard";
 import { UnknownWords, YourAnswers } from "./UnknownWords";
@@ -33,6 +34,8 @@ export function confirmMessage(r: ConfirmResult): string {
   if (r.failed.length) parts.push(`Not confirmed: ${r.failed.map(([, why]) => why).join("; ")}`.replace(/\.?$/, "."));
   const left = r.left_out?.length ?? 0;
   if (left) parts.push(`${count(left, "suggested join")} left out, because a person must check ${left === 1 ? "it" : "each one"}. Confirm or reject ${left === 1 ? "it" : "each one"} in its own row.`);
+  const wait = r.answered?.length ?? 0;
+  if (wait) parts.push(`${count(wait, "item")} left out, because an owner chose another table for ${wait === 1 ? "its column" : "their columns"}. Run discovery again to get the new ${wait === 1 ? "one" : "ones"}.`);
   return parts.join(" ");
 }
 
@@ -50,8 +53,10 @@ export function ModelPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rejected, setRejected] = useState(false);
+  // A part of the keys below: what they say about "the next discovery run" ends with that run.
+  const [runs, setRuns] = useState(0);
 
-  const refresh = () => { for (const key of ["model-proposals", "source-changes"]) client.invalidateQueries({ queryKey: [key] }); };
+  const refresh = () => { for (const key of ["model-proposals", "source-changes", "parents"]) client.invalidateQueries({ queryKey: [key] }); };
   const fail = (e: unknown) => { setMessage(null); setError(e instanceof Error ? e.message : "The request failed."); };
   const afterRun = (run: DiscoveryRun) => {
     setError(null);
@@ -62,7 +67,7 @@ export function ModelPage() {
     refresh();
     client.invalidateQueries({ queryKey: ["unknown-words"] });
   };
-  const discover = useMutation({ mutationFn: () => postJSON<DiscoveryRun>("/api/model/discover", { source_id: source }), onSuccess: afterRun, onError: fail });
+  const discover = useMutation({ mutationFn: () => postJSON<DiscoveryRun>("/api/model/discover", { source_id: source }), onSuccess: (run) => { afterRun(run); setRuns((n) => n + 1); }, onError: fail });
   const check = useMutation({
     mutationFn: (again: boolean) => postJSON<SyncRun>("/api/model/sync", { source_id: source, include_rejected: again }),
     onSuccess: (run) => {
@@ -133,7 +138,8 @@ export function ModelPage() {
         </section>
       )}
       {source && <UnknownWords key={source} source={source} owner={owner} />}
-      <YourAnswers owner={owner} />
+      {source && <ParentQuestionsPart key={`parents-${source}-${runs}`} source={source} owner={owner} />}
+      <YourAnswers source={source} owner={owner} runs={runs} />
       {proposals.isSuccess && views.length === 0 && found.length === 0 && (
         <p className="meta">No proposals. Run discovery on a source, or import an Ossie document.</p>
       )}

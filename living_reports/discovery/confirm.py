@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from folio_graph import GraphError, Node, NodeChange, Proposal
 from living_reports.discovery.merge import RENAMED
+from living_reports.discovery.parents import contradicted, named_after
 from living_reports.discovery.run import KIND_ORDER, is_model_proposal, order_key, run_id_of
 from living_reports.reports import changes
 from living_reports.reports.lineage import OWN, proposers_of, record
@@ -32,6 +33,9 @@ class ConfirmResult(BaseModel):
     failed: list[tuple[str, str]]
     # Joins that a model suggested. "Confirm all" leaves them pending for a person to decide.
     left_out: list[str] = []
+    # Joins to another table than an owner chose since the last run, and the metrics that have
+    # their names from these joins. "Confirm all" leaves them pending; the next run replaces them.
+    answered: list[str] = []
 
 
 def _why(error: GraphError) -> str:
@@ -60,7 +64,8 @@ def _suggested(store: Store) -> set[str]:
 def confirm_proposals(ids: list[str] | None, by: str, store: Store) -> ConfirmResult:
     """Confirm ``ids`` (``None``: every pending discovery or import proposal) in kind order.
 
-    ``None`` leaves out the joins that a model suggested: only their ids confirm them.
+    ``None`` leaves out the joins that a model suggested: only their ids confirm them. It also
+    leaves out the joins that an answer of an owner contradicts; by id, those fail.
     Each proposal has its own transaction; a failure rolls back only that one. The caller
     checks the owner role.
     """
@@ -68,16 +73,19 @@ def confirm_proposals(ids: list[str] | None, by: str, store: Store) -> ConfirmRe
     if ids is None:
         pending = [p for p in fg.pending() if is_model_proposal(p)]
         suggested = _suggested(store)
-        chosen = [p for p in pending if p.id not in suggested]
-        left_out = [p.id for p in pending if p.id in suggested]
+        wait = contradicted(store, pending)
+        wait = {*wait, *named_after(store, wait, pending)}
+        answered = [p.id for p in pending if p.id in wait]
+        chosen = [p for p in pending if p.id not in suggested and p.id not in wait]
+        left_out = [p.id for p in pending if p.id in suggested and p.id not in wait]
         missing: list[str] = []
     else:
         found = {pid: fg.proposal(pid) for pid in dict.fromkeys(ids)}
         chosen = [p for p in found.values() if p is not None]
         missing = [pid for pid, p in found.items() if p is None]
-        left_out = []
+        left_out = answered = []
     result = ConfirmResult(confirmed=[], failed=[(pid, NO_SUCH) for pid in missing],
-                           left_out=left_out)
+                           left_out=left_out, answered=answered)
     todo = sorted(chosen, key=order_key)
     # This order puts every endpoint first, except a ratio of another ratio: one more pass confirms what waited on an item confirmed in this call.
     while todo:

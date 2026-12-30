@@ -8,7 +8,7 @@ imports is that person's statement, so it can change each key that it states.
 import json
 from collections.abc import Iterable
 
-from folio_graph import NodeChange
+from folio_graph import NodeChange, Proposal
 from living_reports.reports.lineage import SYSTEM
 
 FORMULA = ("measure", "ratio", "expression")
@@ -183,12 +183,17 @@ def align(
     return list(unique.values()), dropped, renamed
 
 
-def rejected_changes(graph) -> list:
-    """The changes that a person rejected. A rename and a replaced item are not rejections."""
+def rejected_proposals(graph) -> list[Proposal]:
+    """What a person rejected. A rename and a replaced item are not rejections."""
     return [
-        p.change for p in graph.backend.proposals("rejected")
+        p for p in graph.backend.proposals("rejected")
         if p.decided_by != SYSTEM and not (p.note or "").startswith(RENAMED)
     ]
+
+
+def rejected_changes(graph) -> list:
+    """The changes that a person rejected."""
+    return [p.change for p in rejected_proposals(graph)]
 
 
 def rejected_payloads(graph) -> set[str]:
